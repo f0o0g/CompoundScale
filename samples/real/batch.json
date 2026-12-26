@@ -1,0 +1,99 @@
+{
+  "source": "长江电力定期报告、权益分派公告与腾讯不复权日线（人工核验）",
+  "as_of": "2025-10-31",
+  "complete": true,
+  "securities": [
+    {
+      "code": "600900",
+      "name": "长江电力",
+      "listed": "2003-11-18",
+      "delisted": null,
+      "industry": "电力",
+      "has_h": false,
+      "quotes": [
+        {
+          "date": "2025-10-30",
+          "close": 28.47,
+          "source": "https://stock.stockstar.com/RB2025103100002346.shtml"
+        },
+        {
+          "date": "2025-10-31",
+          "close": 28.1,
+          "source": "https://stock.stockstar.com/RB2025103100037841.shtml"
+        }
+      ],
+      "shares": [
+        {
+          "date": "2025-07-18",
+          "pub": "2025-07-11",
+          "total": 24468217716,
+          "a": 24468217716,
+          "h": 0,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-07-11/1224131238.PDF#page=1"
+        }
+      ],
+      "filings": [
+        {
+          "period": "2024-06-30",
+          "pub": "2025-08-30",
+          "profit": 11367646101.29,
+          "equity": null,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-08-30/1224627986.PDF#page=5",
+          "version": "2025 年半年报列报的调整后上年同期数"
+        },
+        {
+          "period": "2024-09-30",
+          "pub": "2024-10-31",
+          "profit": 28024923212.82,
+          "equity": 210442308377.01,
+          "source": "https://static.cninfo.com.cn/finalpage/2024-10-31/1221572470.PDF#page=2"
+        },
+        {
+          "period": "2024-12-31",
+          "pub": "2025-04-30",
+          "profit": 32496172808.65,
+          "equity": 210288410895.97,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-04-30/1223446859.pdf#page=5"
+        },
+        {
+          "period": "2025-06-30",
+          "pub": "2025-08-30",
+          "profit": 13056352473.55,
+          "equity": 206520376658.15,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-08-30/1224627986.PDF#page=5"
+        },
+        {
+          "period": "2025-09-30",
+          "pub": "2025-10-30 19:23:00",
+          "profit": 28192874494.95,
+          "equity": 221105824660.31,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-10-31/1224776945.PDF#page=2",
+          "pub_evidence": "https://www.yicai.com/brief/102888486.html",
+          "precision": "新闻已可见的分钟，非交易所精确发布时间"
+        }
+      ],
+      "dividends": [
+        {
+          "id": "600900-2024-H1",
+          "year": 2024,
+          "ex": "2025-01-24",
+          "pub": "2025-01-16",
+          "cash_a": 5138325720.36,
+          "cash_h_cny": 0,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-01-16/1222342911.PDF#page=1"
+        },
+        {
+          "id": "600900-2024-FY",
+          "year": 2024,
+          "ex": "2025-07-18",
+          "pub": "2025-07-11",
+          "cash_a": 17935203585.83,
+          "cash_h_cny": 0,
+          "source": "https://static.cninfo.com.cn/finalpage/2025-07-11/1224131238.PDF#page=1"
+        }
+      ],
+      "dividend_since": "2024-01-01",
+      "dividend_until": "2025-10-31"
+    }
+  ]
+}

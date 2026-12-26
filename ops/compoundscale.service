@@ -1,0 +1,28 @@
+[Unit]
+Description=CompoundScale private research service
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/compoundscale
+User=compoundscale
+Group=compoundscale
+StateDirectory=compoundscale
+StateDirectoryMode=0700
+Environment=CS_HOME=/var/lib/compoundscale
+Environment=CS_PYTHON=/opt/compoundscale/.venv/bin/python
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/compoundscale.env
+ExecStart=/opt/compoundscale/build/compoundscale
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=40
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

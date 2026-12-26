@@ -1,0 +1,15 @@
+{
+  "files": [
+    {
+      "path": "batch.json",
+      "sha256": "07ed184647dc6b5659964f639d5f16b7d7e1aaba82fa72464bd92554d4762a45"
+    }
+  ],
+  "complete": true,
+  "batch_id": "manual-600900-20251031",
+  "units": {
+    "amount": "CNY",
+    "shares": "shares",
+    "price": "CNY/share"
+  }
+}

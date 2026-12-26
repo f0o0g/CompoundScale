@@ -1,0 +1,90 @@
+#include "platform.hpp"
+#include <vector>
+#include <chrono>
+#include <fstream>
+#include <ctime>
+#include <stdexcept>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#else
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <sys/stat.h>
+#endif
+
+namespace cs {
+std::string env(const char* name, std::string fallback) {
+    auto p = std::getenv(name);
+    return p && *p ? p : fallback;
+}
+std::string now_cn() {
+    using namespace std::chrono;
+    std::time_t time = system_clock::to_time_t(system_clock::now()+hours(8));
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm,&time);
+#else
+    gmtime_r(&time,&tm);
+#endif
+    char buf[32]{};
+    std::strftime(buf,sizeof(buf),"%Y-%m-%d %H:%M:%S",&tm);
+    return buf;
+}
+static std::string hex(const unsigned char *b, size_t len) {
+    const char *digits="0123456789abcdef";
+    std::string text; text.reserve(len*2);
+    for(size_t i=0;i<len;++i) {
+        text += digits[b[i]>>4]; text += digits[b[i]&15];
+    }
+    return text;
+}
+std::string sha256(const std::string& input) {
+    unsigned char digest[32]{};
+#ifdef _WIN32
+    BCRYPT_ALG_HANDLE h{};
+    if (BCryptOpenAlgorithmProvider(&h,BCRYPT_SHA256_ALGORITHM,nullptr,0)!=0)
+        throw std::runtime_error("无法初始化 SHA-256");
+    auto status=BCryptHash(h,nullptr,0,(PUCHAR)input.data(),(ULONG)input.size(),digest,32);
+    BCryptCloseAlgorithmProvider(h,0);
+    if(status!=0) throw std::runtime_error("无法校验文件");
+#else
+    if (EVP_Digest(input.data(),input.size(),digest,nullptr,EVP_sha256(),nullptr)!=1)
+        throw std::runtime_error("无法校验文件");
+#endif
+    return hex(digest,32);
+}
+std::string random_token() {
+    unsigned char bytes[32];
+#ifdef _WIN32
+    if(BCryptGenRandom(nullptr,bytes,sizeof(bytes),BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)
+#else
+    if(RAND_bytes(bytes,sizeof(bytes))!=1)
+#endif
+        throw std::runtime_error("系统随机源不可用");
+    return hex(bytes,sizeof(bytes));
+}
+std::string read_file(const fs::path &p) {
+    std::ifstream file(p,std::ios::binary);
+    if(!file) throw std::runtime_error("无法打开文件 "+p.filename().string());
+    std::string bytes((std::istreambuf_iterator<char>(file)),{});
+    if(file.bad()) throw std::runtime_error("文件读取失败");
+    return bytes;
+}
+void atomic_write(const fs::path &p,const std::string &s) {
+    fs::create_directories(p.parent_path());
+    auto tmp=p;
+    tmp+="."+random_token().substr(0,16)+".tmp";
+    std::ofstream out(tmp,std::ios::binary);
+    out.write(s.data(),s.size());
+    out.close();
+    if(!out) throw std::runtime_error("存储写入失败");
+#ifdef _WIN32
+    if(!MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error("无法原子发布");
+#else
+    fs::rename(tmp,p);
+#endif
+}
+}

@@ -1,0 +1,92 @@
+{
+  "600031": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-03-31",
+      "restricted_cash": 1694757000.0,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-03-31/1225061378.PDF#page=157",
+      "note": "年报表格单位为千元，已换算为元。"
+    }
+  ],
+  "600048": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-18",
+      "restricted_cash": 3208775970.16,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-18/1225123569.PDF#page=198",
+      "note": "履约保证金等。"
+    }
+  ],
+  "600104": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-02",
+      "restricted_cash": 10598130199.72,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-02/1225071780.PDF#page=108",
+      "note": "其他货币资金中使用受限的资金。"
+    }
+  ],
+  "600309": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-21",
+      "restricted_cash": 2677757225.89,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-21/1225130793.PDF#page=154",
+      "note": "包括承兑、担保及信用证等保证金。"
+    }
+  ],
+  "600519": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-17",
+      "restricted_cash": 7254499309.26,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-17/1225114741.PDF#page=102",
+      "note": "包括央行法定存款准备金。"
+    }
+  ],
+  "600887": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-30",
+      "restricted_cash": 1810843501.85,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-30/1225259562.PDF#page=183",
+      "note": "法定存款准备金、担保保证金及其他受限资金。"
+    }
+  ],
+  "600900": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-30",
+      "restricted_cash": 50991682.04,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-30/1225262036.PDF#page=167",
+      "note": "年报列示的冻结保证金等。"
+    }
+  ],
+  "601600": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-03-28",
+      "restricted_cash": 1245066000.0,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-03-28/1225048106.PDF#page=197",
+      "note": "信用证保证金、承兑汇票保证金及冻结款，已由千元换算为元。"
+    }
+  ],
+  "688256": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-03-13",
+      "restricted_cash": 388170000.0,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-03-13/1225007336.PDF#page=168",
+      "note": "此项为认购理财提前锁定的资金。另有 3.33 亿元募集资金用途受限（PDF 第 187 页），用于偿债前需另行核实。"
+    }
+  ],
+  "688472": [
+    {
+      "period": "2025-12-31",
+      "pub": "2026-04-28",
+      "restricted_cash": 3015706876.4,
+      "source": "https://static.cninfo.com.cn/finalpage/2026-04-28/1225222664.PDF#page=282",
+      "note": "银行存款及其他货币资金中使用权受限的合计。"
+    }
+  ]
+}

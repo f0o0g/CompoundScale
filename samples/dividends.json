@@ -1,0 +1,462 @@
+{
+  "600031-2021-06-08": {
+    "ex": "2021-06-16",
+    "year": 2020,
+    "source": "https://static.cninfo.com.cn/finalpage/2021-06-08/1210183522.PDF",
+    "per_ten": 6,
+    "cash_a": 5057424664.2,
+    "paid": "2021-06-16"
+  },
+  "600031-2022-06-02": {
+    "ex": "2022-06-10",
+    "year": 2021,
+    "source": "https://static.cninfo.com.cn/finalpage/2022-06-02/1213587970.PDF",
+    "per_ten": 4.5,
+    "cash_a": 3800031226.65,
+    "paid": "2022-06-10"
+  },
+  "600031-2023-05-24": {
+    "ex": "2023-05-31",
+    "year": 2022,
+    "source": "https://static.cninfo.com.cn/finalpage/2023-05-24/1216886045.PDF",
+    "per_ten": 1.6,
+    "cash_a": 1351997888.32,
+    "paid": "2023-05-31"
+  },
+  "600031-2024-06-14": {
+    "ex": "2024-06-21",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-06-14/1220348296.PDF",
+    "per_ten": 2.2,
+    "cash_a": 1862192893.44,
+    "paid": "2024-06-21"
+  },
+  "600031-2025-06-04": {
+    "ex": "2025-06-11",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-06-04/1223748402.PDF",
+    "per_ten": 3.6,
+    "cash_a": 3029905592.64,
+    "paid": "2025-06-11"
+  },
+  "600031-2025-09-30": {
+    "ex": "2025-10-15",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-09-30/1224691133.PDF",
+    "per_ten": 3.1,
+    "cash_a": 2613734813.44,
+    "paid": "2025-10-15"
+  },
+  "600031-2026-07-10": {
+    "ex": "2026-07-17",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-07-10/1225416840.PDF",
+    "per_ten": 1.8,
+    "cash_a": 1517652472.32,
+    "paid": "2026-07-17"
+  },
+  "600048-2022-06-30": {
+    "ex": "2022-07-06",
+    "year": 2021,
+    "source": "https://static.cninfo.com.cn/finalpage/2022-06-30/1213875138.PDF",
+    "per_ten": 5.8,
+    "cash_a": 6942764541.36,
+    "paid": "2022-07-06"
+  },
+  "600048-2023-06-05": {
+    "ex": "2023-06-09",
+    "year": 2022,
+    "source": "https://static.cninfo.com.cn/finalpage/2023-06-05/1216985493.PDF",
+    "per_ten": 4.5,
+    "cash_a": 5386699538.1,
+    "paid": "2023-06-09"
+  },
+  "600048-2024-07-24": {
+    "ex": "2024-07-30",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-07-24/1220711764.PDF",
+    "per_ten": 4.1,
+    "cash_a": 4864818854.4,
+    "paid": "2024-07-30"
+  },
+  "600048-2025-08-14": {
+    "ex": "2025-08-20",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-08-14/1224474031.PDF",
+    "per_ten": 1.7,
+    "cash_a": 2017120012.8,
+    "paid": "2025-08-20"
+  },
+  "600048-2026-06-24": {
+    "ex": "2026-06-30",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-06-24/1225384139.PDF",
+    "per_ten": 0.35,
+    "cash_a": 415289414.4,
+    "paid": "2026-06-30"
+  },
+  "600104-2021-07-23": {
+    "ex": "2021-07-30",
+    "year": 2020,
+    "source": "https://static.cninfo.com.cn/finalpage/2021-07-23/1210550401.PDF",
+    "per_ten": 6.2,
+    "cash_a": 7176685655.9,
+    "paid": "2021-07-30"
+  },
+  "600104-2022-07-08": {
+    "ex": "2022-07-15",
+    "year": 2021,
+    "source": "https://static.cninfo.com.cn/finalpage/2022-07-08/1213984178.PDF",
+    "per_ten": 6.82,
+    "cash_a": 7846983360.13,
+    "paid": "2022-07-15"
+  },
+  "600104-2023-07-12": {
+    "ex": "2023-07-19",
+    "year": 2022,
+    "source": "https://static.cninfo.com.cn/finalpage/2023-07-12/1217273560.PDF",
+    "per_ten": 3.371,
+    "cash_a": 3873939717.35,
+    "paid": "2023-07-19"
+  },
+  "600104-2024-08-09": {
+    "ex": "2024-08-16",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-08-09/1220823761.PDF",
+    "per_ten": 3.7044,
+    "cash_a": 4232235959.32,
+    "paid": "2024-08-16"
+  },
+  "600104-2025-07-24": {
+    "ex": "2025-07-31",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-07-24/1224269170.PDF",
+    "per_ten": 0.88,
+    "cash_a": 1005390250.57,
+    "paid": "2025-07-31"
+  },
+  "600104-2026-08-01": {
+    "ex": "2026-08-07",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-08-01/1225451619.PDF",
+    "per_ten": 2.66,
+    "cash_a": 3039020530.13,
+    "paid": "2026-08-07"
+  },
+  "600309-2022-04-25": {
+    "ex": "2022-04-29",
+    "year": 2021,
+    "source": "https://static.cninfo.com.cn/finalpage/2022-04-25/1213086431.PDF",
+    "per_ten": 25,
+    "cash_a": 7849366565.0,
+    "paid": "2022-04-29"
+  },
+  "600309-2023-05-22": {
+    "ex": "2023-05-26",
+    "year": 2022,
+    "source": "https://static.cninfo.com.cn/finalpage/2023-05-22/1216869476.PDF",
+    "per_ten": 16,
+    "cash_a": 5023594601.6,
+    "paid": "2023-05-26"
+  },
+  "600309-2024-04-16": {
+    "ex": "2024-04-22",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-04-16/1219617555.PDF",
+    "per_ten": 16.25,
+    "cash_a": 5102088267.25,
+    "paid": "2024-04-22"
+  },
+  "600309-2024-08-30": {
+    "ex": "2024-09-05",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-08-30/1221049966.PDF",
+    "per_ten": 5.2,
+    "cash_a": 1632668245.52,
+    "paid": "2024-09-05"
+  },
+  "600309-2025-05-26": {
+    "ex": "2025-05-30",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-05-26/1223675616.PDF",
+    "per_ten": 7.3,
+    "cash_a": 2292015036.98,
+    "paid": "2025-05-30"
+  },
+  "600309-2026-05-21": {
+    "ex": "2026-05-27",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-05-21/1225320346.PDF",
+    "per_ten": 12.5,
+    "cash_a": 3913089532.5,
+    "paid": "2026-05-27"
+  },
+  "600309-2026-09-07": {
+    "ex": "2026-09-11",
+    "year": 2026,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-09-07/1225550253.PDF",
+    "per_ten": 8.1,
+    "cash_a": 2535682017.06,
+    "paid": "2026-09-11"
+  },
+  "600519-2024-06-12": {
+    "ex": "2024-06-19",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-06-12/1220324741.PDF",
+    "per_ten": 308.76,
+    "cash_a": 38786363272.8,
+    "paid": "2024-06-19"
+  },
+  "600519-2024-12-14": {
+    "ex": "2024-12-20",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-12-14/1222015210.PDF",
+    "per_ten": 238.82,
+    "cash_a": 30000515859.6,
+    "paid": "2024-12-20"
+  },
+  "600519-2025-06-20": {
+    "ex": "2025-06-26",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-06-20/1223934491.PDF",
+    "per_ten": 276.73,
+    "cash_a": 34671161737.2,
+    "paid": "2025-06-26"
+  },
+  "600519-2025-12-11": {
+    "ex": "2025-12-19",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-12-11/1224867074.PDF",
+    "per_ten": 239.57,
+    "cash_a": 30000637540.76,
+    "paid": "2025-12-19"
+  },
+  "600519-2026-06-22": {
+    "ex": "2026-06-26",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-06-22/1225379934.PDF",
+    "per_ten": 280.2423,
+    "cash_a": 35032574305.19,
+    "paid": "2026-06-26"
+  },
+  "600519-2026-12-12": {
+    "ex": "2026-12-18",
+    "year": 2026,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-12-12/1225720858.PDF",
+    "per_ten": 256,
+    "cash_a": 32002088985.6,
+    "paid": "2026-12-18"
+  },
+  "600887-2021-06-03": {
+    "ex": "2021-06-11",
+    "year": 2020,
+    "source": "https://static.cninfo.com.cn/finalpage/2021-06-03/1210151060.PDF",
+    "per_ten": 8.2,
+    "cash_a": 4987752363.06,
+    "paid": "2021-06-11"
+  },
+  "600887-2022-05-26": {
+    "ex": "2022-06-01",
+    "year": 2021,
+    "source": "https://static.cninfo.com.cn/finalpage/2022-05-26/1213499389.PDF",
+    "per_ten": 9.6,
+    "cash_a": 6144125681.28,
+    "paid": "2022-06-01"
+  },
+  "600887-2023-06-06": {
+    "ex": "2023-06-13",
+    "year": 2022,
+    "source": "https://static.cninfo.com.cn/finalpage/2023-06-06/1216991008.PDF",
+    "per_ten": 10.4,
+    "cash_a": 6621108317.2,
+    "paid": "2023-06-13"
+  },
+  "600887-2024-05-29": {
+    "ex": "2024-06-05",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-05-29/1220185740.PDF",
+    "per_ten": 12,
+    "cash_a": 7639318446.0,
+    "paid": "2024-06-05"
+  },
+  "600887-2025-05-30": {
+    "ex": "2025-06-06",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-05-30/1223718270.PDF",
+    "per_ten": 12.2,
+    "cash_a": 7716940013.74,
+    "paid": "2025-06-06"
+  },
+  "600887-2025-12-09": {
+    "ex": "2025-12-17",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-12-09/1224859455.PDF",
+    "per_ten": 4.8,
+    "cash_a": 3036173120.16,
+    "paid": "2025-12-17"
+  },
+  "600887-2026-05-29": {
+    "ex": "2026-06-05",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-05-29/1225335436.PDF",
+    "per_ten": 9,
+    "cash_a": 5692824600.3,
+    "paid": "2026-06-05"
+  },
+  "600887-2026-12-10": {
+    "ex": "2026-12-16",
+    "year": 2026,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-12-10/1225716614.PDF",
+    "per_ten": 4.2,
+    "cash_a": 2653910980.14,
+    "paid": "2026-12-16"
+  },
+  "600900-2021-07-09": {
+    "ex": "2021-07-16",
+    "year": 2020,
+    "source": "https://static.cninfo.com.cn/finalpage/2021-07-09/1210442333.PDF",
+    "per_ten": 7,
+    "cash_a": 15919301461.0,
+    "paid": "2021-07-16"
+  },
+  "600900-2022-07-13": {
+    "ex": "2022-07-21",
+    "year": 2021,
+    "source": "https://static.cninfo.com.cn/finalpage/2022-07-13/1214014125.PDF",
+    "per_ten": 8.153,
+    "cash_a": 18541437830.22,
+    "paid": "2022-07-21"
+  },
+  "600900-2023-07-17": {
+    "ex": "2023-07-21",
+    "year": 2022,
+    "source": "https://static.cninfo.com.cn/finalpage/2023-07-17/1217309077.PDF",
+    "per_ten": 8.533,
+    "cash_a": 20092277840.1,
+    "paid": "2023-07-21"
+  },
+  "600900-2024-07-11": {
+    "ex": "2024-07-19",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-07-11/1220602045.PDF",
+    "per_ten": 8.2,
+    "cash_a": 20063938527.12,
+    "paid": "2024-07-19"
+  },
+  "600900-2025-01-16": {
+    "ex": "2025-01-24",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-01-16/1222342911.PDF",
+    "per_ten": 2.1,
+    "cash_a": 5138325720.36,
+    "paid": "2025-01-24"
+  },
+  "600900-2025-07-11": {
+    "ex": "2025-07-18",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-07-11/1224131238.PDF",
+    "per_ten": 7.33,
+    "cash_a": 17935203585.83,
+    "paid": "2025-07-18"
+  },
+  "600900-2026-02-05": {
+    "ex": "2026-02-12",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-02-05/1224966232.PDF",
+    "per_ten": 2.1,
+    "cash_a": 5138325720.36,
+    "paid": "2026-02-12"
+  },
+  "600900-2026-07-10": {
+    "ex": "2026-07-17",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-07-10/1225416894.PDF",
+    "per_ten": 7.9,
+    "cash_a": 19329891995.64,
+    "paid": "2026-07-17"
+  },
+  "601600-2024-07-19": {
+    "ex": "2024-07-26",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-07-19/1220676200.PDF",
+    "per_ten": 0.8,
+    "base_a": 13214415260,
+    "base_source": "https://data.eastmoney.com/gworden/601600.html",
+    "paid": "2024-07-26"
+  },
+  "601600-2024-12-20": {
+    "ex": "2024-12-27",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-12-20/1222076360.PDF",
+    "per_ten": 0.82,
+    "base_a": 13212532941,
+    "base_source": "https://data.eastmoney.com/gworden/601600.html",
+    "paid": "2024-12-27"
+  },
+  "601600-2025-08-01": {
+    "ex": "2025-08-08",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-08-01/1224353192.PDF",
+    "per_ten": 1.35,
+    "base_a": 13211666110,
+    "base_source": "https://data.eastmoney.com/gworden/601600.html",
+    "paid": "2025-08-08"
+  },
+  "601600-2025-10-11": {
+    "ex": "2025-10-17",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-10-11/1224705335.PDF",
+    "per_ten": 1.23,
+    "base_a": 13211666110,
+    "base_source": "https://data.eastmoney.com/gworden/601600.html",
+    "paid": "2025-10-17"
+  },
+  "601600-2026-08-08": {
+    "ex": "2026-08-14",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-08-08/1225464320.PDF",
+    "per_ten": 1.47,
+    "cash_a": 1942017787.77,
+    "paid": "2026-08-14"
+  },
+  "601600-2026-10-16": {
+    "ex": "2026-10-23",
+    "year": 2026,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-10-16/1225606290.PDF",
+    "per_ten": 2.76,
+    "cash_a": 3646178807.01,
+    "paid": "2026-10-23"
+  },
+  "688256-2026-04-29": {
+    "ex": "2026-05-08",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-04-29/1225239047.PDF",
+    "per_ten": 15,
+    "cash_a": 632472855.0,
+    "paid": "2026-05-08"
+  },
+  "688472-2024-07-19": {
+    "ex": "2024-07-25",
+    "year": 2023,
+    "source": "https://static.cninfo.com.cn/finalpage/2024-07-19/1220675863.PDF",
+    "per_ten": 1.1959,
+    "cash_a": 435512974.78,
+    "paid": "2024-07-25"
+  },
+  "688472-2025-07-02": {
+    "ex": "2025-07-08",
+    "year": 2024,
+    "source": "https://static.cninfo.com.cn/finalpage/2025-07-02/1224058718.PDF",
+    "per_ten": 0.9341,
+    "cash_a": 336425934.63,
+    "paid": "2025-07-08"
+  },
+  "688472-2026-07-09": {
+    "ex": "2026-07-15",
+    "year": 2025,
+    "source": "https://static.cninfo.com.cn/finalpage/2026-07-09/1225415593.PDF",
+    "per_ten": 0.9879,
+    "cash_a": 355029510.49,
+    "paid": "2026-07-15"
+  }
+}

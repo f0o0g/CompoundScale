@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CompoundScale · V0.1 界面与架构草图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1c3432;background:#f1f4f0;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;--line:#dce6e1;--pine:#12614f;--sea:#e3f2ea;--muted:#526a65;--gold:#8d5417}
+main{margin:auto;max-width:990px;padding:clamp(12px,3vw,30px)}header,footer,.line,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:18px}strong{font-weight:650}.logo{display:flex;align-items:center;font-weight:650;letter-spacing:-.6px;font-size:21px;gap:10px}.mark{border-radius:8px;background:#134f42;display:flex;align-items:end;gap:3px;padding:7px}.mark i{display:block;background:#ceead2;width:4px;border-radius:1px;height:9px}.mark i:nth-child(2){height:14px}.mark i:nth-child(3){height:19px}.small,small,footer{color:var(--muted);font-size:12px}.label{font-size:11px;letter-spacing:1.2px;font-weight:700;color:var(--pine)}h1{font-size:clamp(21px,3.2vw,28px);font-weight:650;line-height:1.35;margin:5px 0}h2{font-size:16px;margin:0 0 9px}p{margin:5px 0}nav{display:grid;grid-template-columns:repeat(4,1fr);padding:4px;border:1px solid #d8e3de;background:#e7ede8;border-radius:11px;margin:12px 0 16px;gap:3px}
+label{cursor:pointer;text-align:center;border-radius:7px;padding:9px 2px;color:var(--muted);font-weight:600}label:hover{background:white}input{position:absolute;height:1px;width:1px;opacity:0}#s:checked~nav [for=s],#v:checked~nav [for=v],#r:checked~nav [for=r],#a:checked~nav [for=a]{background:#174e42;color:white;box-shadow:0 2px 4px #193c3326}#s:focus-visible~nav [for=s],#v:focus-visible~nav [for=v],#r:focus-visible~nav [for=r],#a:focus-visible~nav [for=a],summary:focus-visible{outline:3px solid #c68727;outline-offset:1px}
+section{display:none;padding:clamp(13px,2.7vw,28px);background:#fff;border-radius:16px;border:1px solid var(--line);box-shadow:0 8px 30px #1b372a06}#s:checked~#screen,#v:checked~#value,#r:checked~#research,#a:checked~#arch{display:block}
+.badge,.tag{display:inline-block;border-radius:6px;background:var(--sea);color:var(--pine);font-size:12px;padding:3px 8px;font-weight:600}.tag{background:#fdf0db;color:var(--gold)}.line{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:16px}.filters{display:flex;gap:7px;flex-wrap:wrap}.filters span{background:#f5f7f6;border:1px solid var(--line);padding:5px 10px;font-size:13px;border-radius:6px}.filters b{color:var(--pine)}
+.metrics,.two,.paths{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:17px}.metrics>div,.panel{background:#f5f8f6;border-radius:10px;padding:14px 16px;min-width:0}.metrics strong{display:block;font:600 clamp(21px,3.9vw,32px)/1.4 "Segoe UI","Microsoft YaHei",sans-serif;color:#0f5144}.metrics span{display:block;color:var(--muted);font-size:13px}.two,.paths{grid-template-columns:1fr 1fr}.panel{border:1px solid var(--line)}.panel.white{background:#fff}.panel b{color:var(--pine)}.panel p+p{margin-top:12px}.bar{display:flex;gap:3px;margin:16px 0 7px;height:8px;border-radius:5px;overflow:hidden}.bar i:nth-child(1){background:#187362;flex:3}.bar i:nth-child(2){background:#a8cfc1;flex:4}.bar i:nth-child(3){background:#d4a667;flex:2}.bar i:nth-child(4){background:#a3adb2;flex:1}
+table{width:100%;border-collapse:collapse;margin:12px 0;text-align:right}th,td{padding:11px 7px;border-bottom:1px solid var(--line);white-space:nowrap}th{font-weight:500;font-size:12px;color:var(--muted)}td:first-child,th:first-child{text-align:left;padding-left:1px}td:last-child,th:last-child{padding-right:1px}td:first-child{font-weight:600}td b,.green{color:var(--pine)}.gold{color:var(--gold)}
+details{margin-top:17px;background:#f3f7f6;border-radius:8px;padding:12px 15px}summary{cursor:pointer;color:var(--pine);font-weight:600}details p{padding-top:6px}.callout{padding:12px 15px;background:#eaf5ef;border-left:3px solid #388b6d;margin-top:16px;border-radius:0 7px 7px 0}.pairs{display:grid;grid-template-columns:1fr auto;gap:12px 6px;align-items:start}.pairs b{text-align:right}.route{color:var(--pine);font-weight:650;letter-spacing:.3px}.step{padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:white}.step small{display:block}.arrow{text-align:center;color:#447868;font-weight:bold}.panel .step b{font-weight:600;color:#234039}.end{text-align:center;padding:12px 16px;background:#144e41;color:#fff;border-radius:8px}.end small{color:#cde9de}
+footer{margin-top:13px;gap:3px 12px}.key{color:var(--gold);font-weight:600}.sub{font-size:13px;color:var(--muted)}.num{font-family:Consolas,monospace;font-weight:600;color:var(--pine);margin-right:8px}
+@media(max-width:620px){.two,.paths{grid-template-columns:1fr}.metrics{gap:5px}.metrics>div{padding:10px 8px}.metrics span{font-size:12px}.metrics small{font-size:11px}.line{gap:6px}th,td{padding:9px 3px;font-size:12px}.logo{font-size:19px}header{gap:3px}.panel{padding:13px}.filters span{font-size:12px;padding:4px 6px}details{padding:10px}label{font-size:13px}nav{margin-bottom:10px}header .small{width:100%}}
+@media(max-width:360px){main{padding:7px}.metrics strong{font-size:19px}label{font-size:12px}section{padding:10px}}
+@media print{section{display:block!important;break-inside:avoid;margin:20px 0}nav{display:none}}
+</style></head><body>
+<main>
+<header><div class="logo"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>CompoundScale</div><div class="small"><span class="key">V0.1 规划草图</span>　假设数据 · 无网络请求</div></header>
+<input type="radio" name="view" id="s" checked><input type="radio" name="view" id="v"><input type="radio" name="view" id="r"><input type="radio" name="view" id="a">
+<nav aria-label="切换评审视图"><label for="s">样本选股</label><label for="v">个股估值</label><label for="r">研究确认</label><label for="a">架构分工</label></nav>
+<section id="screen">
+<div class="line"><div><div class="label">01　/　收盘筛选</div><h1>哪些公司符合条件？</h1><p class="sub">沪市 A 股验证样本 · 交易日 T · 截至 15:00</p></div><span class="badge">T 日 18:36 更新成功</span></div>
+<div class="filters"><span>范围　<b>10 家样本</b></span><span>视角　<b>A 股</b></span><span>条件　<b>滚动 PE &lt; 12 倍</b></span></div>
+<div class="metrics"><div><span>满足条件</span><strong>3</strong><small>进入结果表</small></div><div><span>可以比较</span><strong>7</strong><small>其中 4 家未达标</small></div><div><span>无法比较</span><strong>3</strong><small>亏损或缺数</small></div></div>
+<div class="bar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="small">3 家符合　·　4 家未达标　·　2 家亏损　·　1 家缺财报</div>
+<table><thead><tr><th>公司</th><th>滚动 PE</th><th>最新 PB</th><th>股息率</th></tr></thead><tbody>
+<tr><td>样本甲</td><td><b>10.00</b></td><td>2.00</td><td>4.00%</td></tr>
+<tr><td>样本乙</td><td><b>10.50</b></td><td class="gold">净资产非正</td><td>3.50%</td></tr>
+<tr><td>样本丙</td><td><b>11.80</b></td><td>1.20</td><td class="gold">记录缺失</td></tr></tbody></table>
+<details><summary>查看未参与 PE 比较的 3 家公司</summary><p>样本丁和样本戊最近四季亏损。样本己缺少可核实的财报。它们的滚动 PE 无法比较，其他有效指标仍可单独筛选。</p></details>
+</section>
+<section id="value">
+<div class="line"><div><div class="label">02　/　样本甲</div><h1>一只股票，两套口径</h1><p class="sub">A 股视角 · 交易日 T · 市值 100 亿元</p></div><span class="badge">滚动 PE 达标</span></div>
+<table><thead><tr><th>指标</th><th>滚动或最新</th><th>最近年报</th></tr></thead><tbody><tr><td>市盈率</td><td><b>10.00 倍</b></td><td>12.50 倍</td></tr><tr><td>市净率</td><td><b>2.00 倍</b></td><td>2.50 倍</td></tr><tr><td>股息率</td><td><b>4.00%</b></td><td>3.00%</td></tr></tbody></table>
+<div class="two"><div class="panel"><h2>滚动 PE 的依据</h2><div class="pairs"><span>不复权收盘价</span><b>10 元</b><span>当日普通股数</span><b>10 亿股</b><span>四季归母净利润</span><b>10 亿元</b></div></div><div class="panel white"><h2>切换口径的影响</h2><p>年报归母净利润为 8 亿元。同样的市值下，年报 PE 为 12.5 倍，无法满足低于 12 倍的筛选条件。</p></div></div>
+<details><summary>核对净资产与现金分红</summary><p>最新和年末普通股净资产分别为 50 和 40 亿元。近 12 个月以及归属年报财年且已实施的现金分红分别为 4 和 3 亿元。</p></details>
+<div class="callout">历史回放以当日收盘为界。若新财报在 T 日 18:00 才披露，最早从下一交易日采用。</div>
+</section>
+<section id="research">
+<div class="line"><div><div class="label">03　/　研究草稿</div><h1>长江电力 · 年度利润预测</h1><p class="sub">演示两次确认的位置与内容，所有数值均为虚构。</p></div><span class="tag">示意流程 · 不会发送</span></div>
+<div class="two"><div class="panel"><h2><span class="num">01</span>确认发送内容</h2><p><b>本次选中</b><br>水电研究 Skill 第 2 版<br>三季报第 6 页利润表摘录<br>来水量表格第 2 至 13 行</p><p class="sub">其他页面、私人笔记与其余资料留在本人服务器。</p><p><b>预计 0.15 元</b>　剩余额度 0.20 元</p></div><div class="panel white"><h2><span class="num">02</span>核对计算假设</h2><div class="pairs"><span>第四季度上网电量</span><b>200 亿千瓦时</b><span>不含税电价</span><b>0.30 元/度</b><span>成本费用</span><b>35 亿元</b><span>其他净收益</span><b>1 亿元</b><span>所得税</span><b>6 亿元</b><span>少数股东损益</span><b>2 亿元</b></div></div></div>
+<details><summary>查看确认假设后的本地试算示例</summary><table><thead><tr><th>净利润</th><th>前三季度</th><th>第四季度</th><th>全年</th></tr></thead><tbody><tr><td>归母</td><td>84</td><td>18</td><td><b>102</b></td></tr><tr><td>合并</td><td>90</td><td>20</td><td><b>110</b></td></tr></tbody></table><small>单位为亿元。预测结果与真实历史估值分开保存。</small></details>
+<div class="callout">修改已选资料后需重新确认发送。仅调整假设并在本地重算，不产生新的模型请求。</div>
+</section>
+<section id="arch">
+<div class="line"><div><div class="label">04　/　建议架构</div><h1>两条数据路径，一个 C++ 后端</h1><p class="sub">两条路径共用登录和存储。市场数据与个人资料分别授权。</p></div></div>
+<div class="paths">
+<div class="panel"><h2>市场数据 · 每日或手动</h2>
+<div class="step"><b>免费数据源 → Python</b><small>原始记录、字段、单位与时间</small></div>
+<div class="arrow">↓　批次清单</div>
+<div class="step"><b>C++ 校验与估值</b><small>取收盘时可用的版本，复算三项指标</small></div>
+<div class="arrow">↓　通过后发布</div>
+<div class="step"><b>PostgreSQL · 共享数据</b><small>行情、财报、分红、指标及出处</small></div><p class="sub">采集中断时保留上次成功的结果与日期。</p></div>
+<div class="panel"><h2>个人研究 · 仅手动</h2>
+<div class="step"><b>财报与 Skill → C++ 本地预览</b><small>原件留在私有目录，勾选发送范围</small></div>
+<div class="arrow">↓　确认内容与预算</div>
+<div class="step"><b>C++ 调用 DeepSeek</b><small>模型返回证据、缺失项和假设</small></div>
+<div class="arrow">↓　用户核对并确认假设</div>
+<div class="step"><b>C++ 计算 → 私人研究记录</b><small>预测版本、确认参数与费用记录</small></div><p class="sub">取消发送或超出预算时保留本地草稿。</p></div></div>
+<div class="arrow">↓　按用户权限查询</div><div class="end">C++ 查询接口 → 本人网页<br><small>选股　/　个股历史　/　研究草稿与预测　/　任务与预算</small></div>
+</section>
+<footer><span>切换上方视图评审布局，可展开明细。</span><span>COMPOUNDSCALE　/　V0.1</span></footer>
+</main></body></html>

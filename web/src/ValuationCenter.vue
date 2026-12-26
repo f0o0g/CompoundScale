@@ -1,0 +1,108 @@
+<script setup lang="ts">
+import {computed,onMounted,ref} from 'vue'
+import {api,errorText,num,params,type Screen,type Detail} from './api'
+import type {Plan} from './forecast'
+import Forecast from './Forecast.vue'
+import StockPicker from './StockPicker.vue'
+
+import type {IndustryAnchor} from './industry'
+const anchor=ref<IndustryAnchor>()
+const props=defineProps<{initial:{code:string;date:string;anchor?:IndustryAnchor;release?:string};release?:string;returnTo:string}>()
+defineEmits<{back:[];alert:[plan:Plan]}>()
+const screen=ref<Screen>(),stock=ref<Detail>(),replay=ref<Plan>(),editor=ref<InstanceType<typeof Forecast>>()
+const busy=ref(false),error=ref(''),generation=ref(0)
+let request=0
+function canLeave(){return editor.value?.canLeave()??true}
+async function load(code:string,date:string,version=props.release,plan?:Plan,prediction?:IndustryAnchor){
+  const id=++request
+  busy.value=true
+  error.value=''
+  try{
+    const pool=screen.value?.release_id===version&&screen.value?.date===date
+      ? screen.value : await api<Screen>('/screens?'+params({date,release_id:version||''}))
+    if(id!==request)return
+    const which=code||pool.rows[0]?.code
+    if(!pool.rows.some(row=>row.code===which))throw new Error('该证券在所选日尚未上市或无可用样本，请选择其他交易日。')
+    const snapshot=await api<Detail>('/securities/'+which+'/history?'+params({date:pool.date,release_id:pool.release_id}))
+    if(id!==request)return
+    screen.value=pool
+    stock.value=snapshot
+    replay.value=plan
+    anchor.value=prediction
+    generation.value++
+  }catch(e){if(id===request)error.value=errorText(e)}
+  finally{if(id===request)busy.value=false}
+}
+function selectCompany(code:string,date:string,version=props.release,plan?:Plan,prediction?:IndustryAnchor){
+  if(!plan&&!prediction&&stock.value&&stock.value.code===code&&date===stock.value.date&&version===stock.value.release_id)return true
+  if(!canLeave())return false
+  void load(code,date,version,plan,prediction)
+  return true
+}
+function changeDate(event:Event){
+  if(!stock.value)return
+  const field=event.target as HTMLSelectElement,requested=field.value
+  const {code,date,release_id}=stock.value
+  field.value=date
+  selectCompany(code,requested,release_id)
+}
+defineExpose({canLeave,selectCompany,stockCode:computed(()=>stock.value?.code)})
+onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.release||props.initial.release,undefined,props.initial.anchor))
+</script>
+
+<template>
+  <div class="stack center">
+    <div class="titlebar">
+      <div class="inline">
+        <h1>估值中心</h1>
+        <button v-if="returnTo" class="text" @click="$emit('back')"><Ico name="back"/>返回 {{returnTo}} 详情</button>
+      </div>
+      <div v-if="screen&&stock" class="inline selectors">
+        <StockPicker :stocks="screen.rows" label="估值公司" :model-value="stock.code" :disabled="busy"
+          @update:model-value="selectCompany($event,stock.date,stock.release_id)"/>
+        <select aria-label="估值交易日" :value="stock.date" :disabled="busy" @change="changeDate">
+          <option v-for="d in [...stock.dates].reverse()" :key="d" :value="d">{{d}}</option>
+        </select>
+        <button v-if="stock.date!==screen.dates.at(-1)||release!==stock.release_id" :disabled="busy" @click="selectCompany(stock.code,'')">回到最新</button>
+      </div>
+    </div>
+    <div v-if="error" class="notice" role="alert">{{error}} <button class="text" @click="selectCompany(stock?.code||'','')">读取最新交易日</button></div>
+    <div v-if="busy" role="status" class="muted">正在按交易日读取财报、派息与估值历史…</div>
+    <div v-if="stock" class="stack" :class="{loading:busy}" :inert="busy">
+      <div v-if="!editor?.example" class="market">
+        <div class="inline">
+          <strong>{{stock.name}}</strong>
+          <span>A 股收盘 <b>{{num(stock.rolling.close)}} 元</b></span>
+          <span>{{stock.financials.rows[0]?.period.slice(0,4)}} 年报 EPS <b>{{num(stock.financials.eps,4)}} 元</b></span>
+          <span>滚动每股派现 <b>{{num(stock.financials.dividend,4)}} 元</b></span>
+        </div>
+        <details><summary>数据口径</summary>
+          <p>截至 {{stock.date}} 收盘，按 A 股每股口径测算。{{stock.financials.eps_basis||'暂无可用年报每股收益'}}。过去一年已实施的 A 股税前派现按所选日 A 股股数折算。{{stock.financials.dividend_reason}} 参考值仅作初始假设，历史资料可能缺失或修订。</p>
+          <small>数据版本 {{stock.release_id}}</small>
+        </details>
+      </div>
+      <Forecast ref="editor" :key="generation" :detail="stock" :replay="replay" :anchor="anchor" @open="p=>selectCompany(p.code,p.date,p.release_id,p)" @alert="$emit('alert',$event)"/>
+    </div>
+  </div>
+</template>
+<style scoped>
+.center,.center>.stack{gap:14px}
+.market{background:#e4efe7;color:#4a655c;border-radius:10px;padding:12px 18px;font-size:13px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.market .inline{gap:8px 24px}
+.market strong{font-size:18px;color:var(--ink)}
+.market b{color:var(--sea);margin-left:4px}
+.market summary{color:var(--sea)}
+.market details[open]{flex-basis:100%}
+.market p{margin:6px 0}
+@media(max-width:650px){
+ .selectors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .selectors select{font-size:13px;padding-inline:6px;width:100%}
+ .market{padding:10px;position:relative;font-size:12px}
+ .market .inline{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;width:100%}
+ .market strong{grid-column:1/-1;font-size:16px}
+ .market details:not([open]){position:absolute;right:8px;top:6px;padding:0}
+ .market summary{padding:4px 8px;font-size:12px}
+ .market b{display:block;margin-left:0}
+ .center,.center>.stack{gap:10px}
+}
+</style>

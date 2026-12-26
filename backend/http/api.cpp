@@ -1,0 +1,240 @@
+#include "app/app.hpp"
+#include "notes/service.hpp"
+#include "valuation/forecast.hpp"
+#include "valuation/models.hpp"
+#include "valuation/plans.hpp"
+#include "valuation/liquidity.hpp"
+#include "research/service.hpp"
+#include "research/industry.hpp"
+#include "research/review.hpp"
+#include "research/evidence.hpp"
+#include <httplib.h>
+#include <algorithm>
+#include <iostream>
+#include <regex>
+#include <chrono>
+#include <unordered_map>
+
+namespace cs {
+using Request=httplib::Request;
+using Response=httplib::Response;
+using Clock=std::chrono::steady_clock;
+
+static void respond(Response& res,const json& data,int status=200){
+    res.status=status;
+    res.set_header("Cache-Control","no-store");
+    res.set_content(data.dump(),"application/json; charset=utf-8");
+}
+static void error(Response& res,int status,const std::string& why){respond(res,{{"error",why}},status);}
+static std::string param(const Request &r,const char *k){return r.get_param_value(k);}
+static std::string token(const Request& r){
+    static const std::regex re(R"((^|;[ ]*)cs_token=([a-f0-9]{64})($|;))");
+    auto cookie=r.get_header_value("Cookie");std::smatch m;
+    return std::regex_search(cookie,m,re)?m[2].str():"";
+}
+class Sessions {
+    std::mutex lock;
+    struct Identity { std::string user; Clock::time_point expires; };
+    std::unordered_map<std::string,Identity> tokens;
+    std::vector<Clock::time_point> misses;
+public:
+    std::string principal(const Request& r){
+        std::lock_guard guard(lock);
+        auto it=tokens.find(token(r));
+        return it!=tokens.end()&&Clock::now()<it->second.expires?it->second.user:"";
+    }
+    void session(App& app,const Request& r,Response& res){
+        std::string cookie="; Path=/api; HttpOnly; SameSite=Strict";
+        std::string user;
+        if(env("CS_HTTPS")=="1")cookie+="; Secure";
+        if(r.method=="POST"){
+            auto input=json::parse(r.body);
+            std::lock_guard guard(lock);
+            auto now=Clock::now();
+            std::erase_if(misses,[&](auto t){return now-t>std::chrono::minutes(1);});
+            if(misses.size()>=10)return error(res,429,"登录尝试过于频繁，请稍后重试");
+            if(input.value("username","")!="owner"||input.value("password","")!=app.password){
+                misses.push_back(now);return error(res,401,"用户名或密码错误");
+            }
+            std::erase_if(tokens,[&](auto& item){return now>=item.second.expires;});
+            tokens.erase(token(r));
+            user="owner";
+            auto t=random_token();tokens[t]={user,now+std::chrono::hours(8)};
+            res.set_header("Set-Cookie","cs_token="+t+cookie+"; Max-Age=28800");
+        }else if(r.method=="DELETE"){
+            std::lock_guard guard(lock);
+            tokens.erase(token(r));
+            res.set_header("Set-Cookie","cs_token="+cookie+"; Max-Age=0");
+            return respond(res,{{"ok",true}});
+        }else if(r.method!="GET"||(user=principal(r)).empty())return error(res,401,"请先登录");
+        respond(res,{{"username",user},{"can_manage_notes",can_manage_notes(user)},{"demo",false},{"mode","real"},
+               {"deepseek_enabled",!env("CS_DEEPSEEK_KEY").empty()}});
+    }
+};
+static json payload(const Request& r,const std::string& path){
+    if(path=="/documents"&&r.method=="POST"){
+        if(!r.has_file("file"))throw std::invalid_argument("请上传文件");
+        const auto& f=r.files.find("file")->second;
+        return {{"filename",f.filename},{"content",f.content}};
+    }
+    if(r.body.empty())return json::object();
+    if(r.body.size()>1024*1024)throw std::invalid_argument("请求过大");
+    auto j=json::parse(r.body);
+    if(!j.is_object())throw std::invalid_argument("预期 JSON 对象");
+    return j;
+}
+static void route(App& app,Sessions& sessions,const Request& r,Response& res){
+    const auto path=r.path.substr(7);
+    const auto origin=r.get_header_value("Origin");
+    const std::string trusted=env("CS_ORIGIN");
+    if(r.method!="GET"&&!origin.empty()){
+        if(trusted.empty() ? (origin!="http://"+r.get_header_value("Host")&&
+              origin!="https://"+r.get_header_value("Host")) : origin!=trusted)
+            return error(res,403,"请求来源不一致");
+    }
+    if(path=="/session")return sessions.session(app,r,res);
+    const auto user=sessions.principal(r);
+    if(user.empty())return error(res,401,"登录已失效");
+    const bool admin=path=="/admin/notes"||path.starts_with("/admin/notes/");
+    if(admin||path=="/notes"||path.starts_with("/notes/")){
+        if(admin&&!can_manage_notes(user))return error(res,403,"仅本人可管理笔记");
+        const std::string root=admin?"/admin/notes":"/notes";
+        auto id=path.size()>root.size()?path.substr(root.size()+1):"";
+        auto body=admin&&r.method!="GET"?payload(r,path):json::object();
+        std::lock_guard guard(app.notes_mutex);
+        auto result=notes(app.store,user,admin,r.method,id,body);
+        return respond(res,result.body,result.status);
+    }
+    if(r.method=="POST"&&path=="/refreshes")return respond(res,app.refresh(),202);
+    if(path=="/portfolio/watch"||path=="/portfolio/ledger"){
+        if(user!="owner")return error(res,403,"仅本人可访问自选和持仓");
+        const auto section=path.substr(11);
+        if(r.method=="GET")return respond(res,app.portfolio(section));
+        if(r.method=="POST"){
+            if(r.body.size()>16384)return error(res,422,"组合修改请求过大");
+            return respond(res,app.portfolio(section,payload(r,path)));
+        }
+        return error(res,405,"请使用查询或提交修改");
+    }
+    if(path.starts_with("/industry/")){
+        if(user!="owner")return error(res,403,"仅本人可使用行业研究");
+        if(r.method=="GET"&&path=="/industry/context")
+            return respond(res,industry_context(*app.market(param(r,"release_id")),param(r,"code"),param(r,"date")));
+        if(r.method=="POST"&&path=="/industry/evaluate")return respond(res,industry_evaluate(payload(r,path)));
+        if(path=="/industry/versions"||path=="/industry/reviews"){
+            std::lock_guard guard(app.research_mutex);
+            if(path=="/industry/reviews"){
+                if(r.method=="GET")return respond(res,industry_reviews(*app.market(),app.state,param(r,"code")));
+                if(r.method=="POST"){
+                    auto working=app.state;
+                    auto result=industry_review_save(*app.market(),working,payload(r,path));
+                    app.store.save(working);
+                    app.state=std::move(working);
+                    return respond(res,result);
+                }
+                return error(res,405,"复盘仅支持查询和保存");
+            }
+            if(r.method=="GET")return respond(res,industry_versions(*app.market(),app.state,param(r,"code")));
+            if(r.method=="POST"){
+                auto body=payload(r,path);
+                auto working=app.state;
+                auto record=industry_save(*app.market(body.at("release_id").get<std::string>()),working,body);
+                app.store.save(working);
+                app.state=std::move(working);
+                return respond(res,record,201);
+            }
+        }
+        return error(res,404,"没有该行业研究操作");
+    }
+    if(r.method=="POST"&&path=="/valuation/forecast")
+        return respond(res,forecast(payload(r,path)));
+    if(r.method=="POST"&&path=="/valuation/models")
+        return respond(res,models(payload(r,path)));
+    if(path=="/valuation/plans"){
+        if(user!="owner")return error(res,403,"仅本人可访问估值记录");
+        const auto code=param(r,"code");
+        json record;
+        if(r.method=="POST"){
+            if(r.body.size()>16384)return error(res,422,"估值记录过大");
+            auto body=payload(r,path);
+            auto release=body.at("release_id").get<std::string>();
+            record=valuation_plan(*app.market(release),code,body);
+        }
+        std::lock_guard guard(app.plans_mutex);
+        auto list=app.store.plans(code);
+        if(r.method=="POST"){
+            list.insert(list.begin(),record);
+        }else if(r.method=="DELETE"){
+            const auto id=param(r,"id");
+            auto it=std::find_if(list.begin(),list.end(),[&](const json& item){return item.at("id")==id;});
+            if(it==list.end())return error(res,404,"估值记录不存在或已删除");
+            list.erase(it);
+        }else if(r.method!="GET")return error(res,405,"估值记录仅支持新增、查询和删除");
+        if(r.method!="GET")app.store.save_plans(code,list);
+        return respond(res,{{"plans",std::move(list)}},r.method=="POST"?201:200);
+    }
+    if(r.method=="POST"&&path=="/valuation/liquidity")
+        return respond(res,liquidity(payload(r,path)));
+    if(r.method=="GET"&&path.starts_with("/jobs/")){
+        auto job=app.latest();
+        if(path!="/jobs/latest"&&path.substr(6)!=job.value("id",""))return error(res,404,"任务不存在");
+        return respond(res,job);
+    }
+    if(r.method=="GET"&&(path=="/screens"||path.starts_with("/securities/")||path.starts_with("/metrics/"))){
+        auto market=app.market(param(r,"release_id"));
+        auto day=param(r,"date"),view=param(r,"view"),basis=param(r,"basis"),universe=param(r,"universe");
+        if((view!=""&&view!="a"&&view!="whole")||(basis!=""&&basis!="rolling"&&basis!="annual")
+          ||(universe!=""&&universe!="all"&&universe!="index"))
+            return error(res,422,"未知的视角、口径或范围");
+        if(path=="/screens")return respond(res,market->screens(day,basis=="annual",view=="whole",universe=="index"));
+        std::smatch m;
+        static const std::regex security(R"(/securities/([0-9]{6})/history)"),metric(R"(/metrics/([^/]+)/evidence)");
+        if(std::regex_match(path,m,security))return respond(res,market->history(m[1],day,view=="whole"));
+        if(std::regex_match(path,m,metric))return respond(res,market->evidence(m[1]));
+    }
+    if(path.starts_with("/documents")||path.starts_with("/skills")||path.starts_with("/research")||path.starts_with("/budget")){
+        if(user!="owner")return error(res,403,"仅本人可使用研究资料");
+        if(r.method=="GET"&&path=="/research/evidence")
+            return respond(res,research_evidence(*app.market(param(r,"release_id")),param(r,"code"),param(r,"date")));
+        auto body=payload(r,path);
+        json evidence=nullptr;
+        if(path=="/research"&&r.method=="POST"&&body.value("kind","")=="lens"){
+            auto batch=app.market(body.at("release_id").get<std::string>());
+            evidence=research_evidence(*batch,body.at("code"),body.at("cutoff"));
+        }
+        if(path=="/research"&&r.method=="POST"&&body.contains("industry_mode")){
+            if(user!="owner")return error(res,403,"仅本人可使用行业研究");
+            // Reject unusable cutoffs before any material is selected or sent.
+            industry_context(*app.market(),body.at("code"),body.at("cutoff"));
+        }
+        std::lock_guard guard(app.research_mutex);
+        auto working=app.state;
+        auto persist=[&]{app.store.save(working);app.state=working;};
+        auto out=research(working,r.method,path,body,(app.store.dir/"private").string(),persist,evidence);
+        if(working!=app.state)persist();
+        return respond(res,out,out.contains("error")?422:200);
+    }
+    error(res,404,"接口不存在");
+}
+int serve(App& app,int port){
+    httplib::Server server;
+    Sessions sessions;
+    server.set_payload_max_length(12*1024*1024);
+    server.set_read_timeout(30,0);
+    server.set_write_timeout(30,0);
+    server.set_default_headers({{"X-Content-Type-Options","nosniff"},{"X-Frame-Options","DENY"},
+        {"Referrer-Policy","no-referrer"},{"Content-Security-Policy","default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"}});
+    auto handler=[&](const Request& req,Response& res){
+        try{route(app,sessions,req,res);}
+        catch(const json::exception&){error(res,422,"请求格式错误或字段缺失");}
+        catch(const std::invalid_argument& e){error(res,422,e.what());}
+        catch(const std::exception& e){std::cerr<<e.what()<<"\n";error(res,500,"服务执行失败，请检查运行日志");}
+    };
+    for(auto path:{R"(/api/v1/.*)"}){
+        server.Get(path,handler);server.Post(path,handler);server.Put(path,handler);server.Delete(path,handler);
+    }
+    if(!server.set_mount_point("/","web/dist"))std::cerr<<"Web UI not built, API only\n";
+    if(!server.listen("127.0.0.1",port)){std::cerr<<"监听端口失败\n";return 1;}
+    return 0;
+}
+}
