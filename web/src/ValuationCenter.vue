@@ -4,6 +4,7 @@ import {api,errorText,num,params,type Screen,type Detail} from './api'
 import type {Plan} from './forecast'
 import Forecast from './Forecast.vue'
 import StockPicker from './StockPicker.vue'
+import TradingDayPicker from './TradingDayPicker.vue'
 
 import type {IndustryAnchor} from './industry'
 const anchor=ref<IndustryAnchor>()
@@ -39,13 +40,6 @@ function selectCompany(code:string,date:string,version=props.release,plan?:Plan,
   void load(code,date,version,plan,prediction)
   return true
 }
-function changeDate(event:Event){
-  if(!stock.value)return
-  const field=event.target as HTMLSelectElement,requested=field.value
-  const {code,date,release_id}=stock.value
-  field.value=date
-  selectCompany(code,requested,release_id)
-}
 defineExpose({canLeave,selectCompany,stockCode:computed(()=>stock.value?.code)})
 onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.release||props.initial.release,undefined,props.initial.anchor))
 </script>
@@ -60,9 +54,8 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
       <div v-if="screen&&stock" class="inline selectors">
         <StockPicker :stocks="screen.rows" label="估值公司" :model-value="stock.code" :disabled="busy"
           @update:model-value="selectCompany($event,stock.date,stock.release_id)"/>
-        <select aria-label="估值交易日" :value="stock.date" :disabled="busy" @change="changeDate">
-          <option v-for="d in [...stock.dates].reverse()" :key="d" :value="d">{{d}}</option>
-        </select>
+        <TradingDayPicker label="估值交易日" :model-value="stock.date" :dates="stock.dates" :disabled="busy"
+          @update:model-value="selectCompany(stock.code,$event,stock.release_id)"/>
         <button v-if="stock.date!==screen.dates.at(-1)||release!==stock.release_id" :disabled="busy" @click="selectCompany(stock.code,'')">回到最新</button>
       </div>
     </div>
@@ -87,6 +80,8 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
 </template>
 <style scoped>
 .center,.center>.stack{gap:14px}
+.selectors{margin-left:auto}
+@media(min-width:651px){.selectors>button{order:-1}}
 .market{background:#e4efe7;color:#4a655c;border-radius:10px;padding:12px 18px;font-size:13px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .market .inline{gap:8px 24px}
 .market strong{font-size:18px;color:var(--ink)}
@@ -95,7 +90,9 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
 .market details[open]{flex-basis:100%}
 .market p{margin:6px 0}
 @media(max-width:650px){
- .selectors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .selectors{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);width:100%;gap:8px}
+ .selectors>:nth-child(-n+2){width:100%}
+ .selectors>button{grid-column:1/-1}
  .selectors select{font-size:13px;padding-inline:6px;width:100%}
  .market{padding:10px;position:relative;font-size:12px}
  .market .inline{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;width:100%}

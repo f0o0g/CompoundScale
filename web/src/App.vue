@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import {ref,watch,onMounted,onUnmounted,nextTick} from 'vue'
-import {api,params,errorText,type Session,type Screen,type Job,type View,type Basis,type Key} from './api'
+import {computed,ref,watch,onMounted,onUnmounted,nextTick} from 'vue'
+import {api,params,errorText,type Session,type Screen,type ScreenSummary,type Job,type View,type Basis,type Key} from './api'
+import {jobAlert,jobLabel} from './daily'
 import Screener from './Screener.vue'
 import DetailView from './DetailView.vue'
 import ValuationCenter from './ValuationCenter.vue'
@@ -30,17 +31,20 @@ const session=ref<Session>(),tab=ref('screen'),username=ref('owner'),password=re
 const data=ref<Screen>(),date=ref(''),basis=ref<Basis>('rolling'),view=ref<View>('a'),universe=ref('all'),code=ref('')
 const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false),research=ref({code:'',date:'',seq:0,stats:false})
 const revision=ref(0)
+const jobError=ref(''),updateNotice=computed(()=>jobAlert(job.value))
+const newRelease=computed(()=>!!data.value&&!!job.value.current_release_id&&data.value.release_id!==job.value.current_release_id)
 const openedResearch=ref(false)
 const openedCoverage=ref(false)
 const researchPanel=ref<InstanceType<typeof Research>>()
 let request=0,scrollPosition=0,poll:number|undefined
+let jobSerial=0,submitting=false,manualJob=false,lastSelection=''
 function clear(){
   toast.value='';detailSource.value=undefined;window.clearTimeout(toastTimer)
   managing.value=false;unsaved.value=false
   openedResearch.value=false
   openedCoverage.value=false
   valuation.value=undefined
-  ++request
+  ++request;++jobSerial;submitting=false;manualJob=false;lastSelection='';jobError.value=''
   window.clearTimeout(poll)
   session.value=undefined;code.value='';tab.value='screen';date.value='';basis.value='rolling';view.value='a';universe.value='all'
   error.value='';password.value='';data.value=undefined;job.value={status:'idle'};refreshing.value=false
@@ -65,24 +69,71 @@ async function load(){
   const id=++request
   error.value='';busy.value=true
   try{
-    const result=await api<Screen>('/screens?'+params({date:date.value,basis:basis.value,view:view.value,universe:universe.value}))
-    if(id===request)data.value=result
-  }catch(e){if(id===request){error.value=errorText(e);data.value=undefined}}
+    const result=await api<Screen>('/screens?'+params({date:date.value,basis:basis.value,view:view.value,universe:universe.value,
+      release_id:date.value?data.value?.release_id||'':''}))
+    if(id===request){data.value=result;lastSelection=selection()}
+  }catch(e){if(id===request){error.value=errorText(e);if(lastSelection!==selection())data.value=undefined}}
   finally{if(id===request)busy.value=false}
 }
-watch([date,basis,view,universe],load)
-async function checkJob(start=false){
-  const identity=session.value
-  window.clearTimeout(poll)
-  if(start)refreshing.value=true
+function selection(){return [date.value,basis.value,view.value,universe.value].join('/')}
+watch([date,basis,view,universe],()=>{if(!data.value||selection()!==lastSelection)void load()})
+async function replayScreen(saved:ScreenSummary){
+  if(!session.value||busy.value||code.value)throw new Error('当前筛选页已切换，请重新打开记录。')
+  const id=++request
+  busy.value=true
   try{
-    const next=await (start?api<Job>('/refreshes','POST',{}):api<Job>('/jobs/latest'))
-    if(session.value!==identity)return
-    job.value=next
-    if(next.status==='running'){refreshing.value=true;poll=window.setTimeout(()=>checkJob(),1800);return}
-    if(refreshing.value&&next.status==='success'){revision.value++;void load()}
-    refreshing.value=false
-  }catch(e){if(identity===session.value){refreshing.value=false;job.value={status:'failed',message:errorText(e)}}}
+    const query=params({date:saved.date,basis:saved.basis,view:saved.view,universe:saved.universe,release_id:saved.release_id})
+    const result=await api<Screen>('/screens?'+query)
+    if(id!==request||code.value)throw new Error('当前筛选页已切换，请重新打开记录。')
+    if(result.release_id!==saved.release_id||result.date!==saved.date)
+      throw new Error('行情版本或日期不匹配，已保留当前筛选。可导出原始记录核对。')
+    date.value=saved.date;basis.value=saved.basis;view.value=saved.view;universe.value=saved.universe
+    data.value=result;lastSelection=selection();error.value=''
+    await nextTick()
+  }finally{if(id===request)busy.value=false}
+}
+function loadNewest(){
+  if(date.value)date.value=''
+  else void load()
+}
+async function checkJob(action:'status'|'refresh'|'retry'='status',jobId=''){
+  if(!session.value||submitting)return
+  const serial=++jobSerial
+  window.clearTimeout(poll)
+  submitting=action!=='status'
+  if(submitting){refreshing.value=true;manualJob=true}
+  try{
+    if(submitting){
+      await api<Job>(action==='retry'?'/jobs/'+encodeURIComponent(jobId)+'/retry':'/refreshes','POST',{})
+      if(serial!==jobSerial)return
+    }
+    const next=await api<Job>('/jobs/latest')
+    if(serial!==jobSerial)return
+    jobError.value='';job.value=next
+    refreshing.value=next.status==='running'
+    if(!refreshing.value&&manualJob){
+      manualJob=false
+      if(next.status==='success'){
+        if(!date.value&&!code.value&&!busy.value&&(newRelease.value||!next.current_release_id))void load()
+        notify(jobLabel(next))
+      }
+    }
+  }catch(e){
+    if(serial===jobSerial){
+      jobError.value=errorText(e);refreshing.value=false;manualJob=false
+    }
+  }finally{
+    if(serial===jobSerial){
+      submitting=false
+      const interval=refreshing.value?1800:jobError.value||job.value.status==='waiting'?15000:60000
+      poll=window.setTimeout(onVisible,interval)
+    }
+  }
+}
+function onVisible(){if(!document.hidden&&session.value)void checkJob()}
+function historyPublished(){
+  if(!date.value&&!code.value&&!busy.value)void load()
+  void checkJob()
 }
 function openDetail(value:string){detailSource.value=undefined;scrollPosition=window.scrollY;code.value=value;window.scrollTo(0,0)}
 function portfolioDetail(symbol:string,day:string,release:string,basis:Basis,metric?:Key){
@@ -112,7 +163,7 @@ async function go(next:string,admin=false,day=''){
   unsaved.value=false
   managing.value=next==='gear'&&admin&&!!session.value?.can_manage_notes
   if(next==='book')openedResearch.value=true
-  if(next==='gear')openedCoverage.value=true
+  if(next==='gear'){openedCoverage.value=true;void checkJob()}
   if(code.value&&next==='screen'&&tab.value==='screen'){
     code.value=''
     if(detailSource.value){detailSource.value=undefined;tab.value='portfolio';window.scrollTo(0,0);return}
@@ -128,15 +179,26 @@ function valuePrediction(anchor:IndustryAnchor){
   }else valuation.value={code:anchor.code,date:anchor.date,anchor}
   void go('chart')
 }
-onMounted(()=>{window.addEventListener('expired',expired);void auth()})
-onUnmounted(()=>{window.removeEventListener('expired',expired);window.clearTimeout(poll);window.clearTimeout(toastTimer)})
+onMounted(()=>{
+  window.addEventListener('expired',expired)
+  document.addEventListener('visibilitychange',onVisible)
+  window.addEventListener('focus',onVisible)
+  void auth()
+})
+onUnmounted(()=>{
+  ++jobSerial
+  window.removeEventListener('expired',expired)
+  document.removeEventListener('visibilitychange',onVisible)
+  window.removeEventListener('focus',onVisible)
+  window.clearTimeout(poll);window.clearTimeout(toastTimer)
+})
 </script>
 <template>
   <div v-if="checking" class="empty" role="status">正在验证登录状态…</div>
   <main v-else-if="!session" class="login">
     <section class="welcome">
       <div class="brand"><img src="/mark.svg" alt="">CompoundScale</div>
-      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.1</span>
+      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.3</span>
         <h1>从每一笔数据，<br>看清企业价值。</h1><p>沪市 A 股 · 历史估值与基本面研究</p>
       </div>
       <svg viewBox="0 0 600 190" aria-hidden="true" class="terrain">
@@ -168,18 +230,25 @@ onUnmounted(()=>{window.removeEventListener('expired',expired);window.clearTimeo
         <button aria-label="关闭提示" @click="toast=''"><Ico name="close"/></button>
       </div>
       <div class="notice" role="alert" v-if="error"><span>{{error}}</span><button @click="load">重试</button></div>
-      <div class="notice" role="alert" v-if="job.status==='failed'">更新失败，保留上次成功数据。{{job.message}}</div>
+      <div class="notice edge" role="alert" v-if="jobError"><span>行情任务 · {{jobError}}</span><button @click="checkJob()">重新检查</button></div>
       <div v-show="tab==='screen' && !code">
         <div class="titlebar">
           <div><h1>股票筛选</h1><p class="muted">{{session.demo?'沪市 A 股 · 合成数据，仅用于验证':data?.universe_kind==='sse_a'?'沪市 A 股 · 主板与科创板':'沪市 A 股 · 已采集样本'}}　/　按交易日收盘时点筛选</p></div>
           <div class="inline">
-            <small v-if="data?.updated_at">最近更新 {{data.updated_at.replace('T',' ').slice(0,16)}}</small>
-            <button class="primary" @click="checkJob(true)" :disabled="refreshing||busy"><Ico name="refresh" :class="{spin:refreshing}"/>{{refreshing?'更新中…':'刷新行情'}}</button>
+            <small v-if="data">{{date?'固定日期':'行情日'}} {{data.date}}　发布于 {{data.updated_at.replace('T',' ').slice(0,16)}}</small>
+            <button class="primary" @click="checkJob('refresh')" :disabled="refreshing||busy"><Ico name="refresh" :class="{spin:refreshing}"/>{{refreshing?'更新中…':'刷新行情'}}</button>
           </div>
         </div>
         <div v-if="busy&&!data" class="panel empty">正在读取收盘数据…</div>
-        <p v-if="refreshing&&job.progress" class="proof" role="status">{{job.progress}}</p>
-        <Screener v-if="data" :data="data" :busy="busy" :favorites="portfolio?.codes||[]" :saving="!portfolio?.ready" @favorite="portfolio?.toggle($event)" v-model:date="date" v-model:view="view" v-model:basis="basis" v-model:universe="universe" @open="openDetail"/>
+        <div v-if="updateNotice" class="notice edge update-alert" role="status"><span>{{updateNotice}}</span>
+          <button class="text" @click="go('gear')">查看任务<Ico name="next"/></button>
+        </div>
+        <div v-if="newRelease" class="proof edge update-alert" role="status">
+          <span>有新的行情版本{{job.market_date?' · '+job.market_date:''}}。{{date?'已保留当前日期和版本。':'可保留筛选条件并加载新版。'}}</span>
+          <button @click="loadNewest" :disabled="busy">{{date?'切换到最新行情':'加载新版行情'}}</button>
+        </div>
+        <p v-if="refreshing&&job.progress" class="proof update-alert" role="status">{{job.progress}}</p>
+        <Screener v-if="data" :data="data" :busy="busy" :replay="replayScreen" :favorites="portfolio?.codes||[]" :saving="!portfolio?.ready" @favorite="portfolio?.toggle($event)" v-model:date="date" v-model:view="view" v-model:basis="basis" v-model:universe="universe" @open="openDetail"/>
         <button v-if="error" @click="date='';universe='all';view='a';basis='rolling'">返回最新行情</button>
       </div>
       <div v-if="code" v-show="tab==='screen'">
@@ -193,10 +262,14 @@ onUnmounted(()=>{window.removeEventListener('expired',expired);window.clearTimeo
       <Notes v-if="tab==='notes'" :owner="session.can_manage_notes" @manage="go('gear',true)"/>
       <Notes v-if="managing" admin @back="go('gear')" @dirty="unsaved=$event" @read="go('notes')"/>
       <Settings v-else-if="tab==='gear'" :job="job" :session="session" :data="data" :busy="refreshing"
-        @refresh="checkJob(true)" @manage="go('gear',true)" @deepseek="session.deepseek_enabled=$event"/>
+        @refresh="checkJob('refresh')" @retry="checkJob('retry',$event)" @manage="go('gear',true)" @deepseek="session.deepseek_enabled=$event"/>
       <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing"
-        :full="data?.universe_kind==='sse_a'" :release="data?.release_id||''" @published="revision++;load()"/>
+        :full="data?.universe_kind==='sse_a'" :release="job.current_release_id||data?.release_id||''" @published="historyPublished"/>
     </main>
-    <footer class="shell"><span>CompoundScale　/　V1.1</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
+    <footer class="shell"><span>CompoundScale　/　V1.3</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
   </template>
 </template>
+<style scoped>
+.update-alert{margin-bottom:14px;overflow-wrap:anywhere}
+.update-alert span{flex:1 1 240px;min-width:0}
+</style>

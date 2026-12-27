@@ -4,6 +4,7 @@ import {api,errorText,num,params} from './api'
 import {routes,companyNames,restNames,type Entry,type IndustryContext,type IndustryAdvice,type IndustryVersion,type Projection,type IndustryAnchor,type Field} from './industry'
 import IndustryResults from './IndustryResults.vue'
 import IndustryArchive from './IndustryArchive.vue'
+import TradingDayPicker from './TradingDayPicker.vue'
 import {downloadNote} from './downloadNote'
 
 const props=defineProps<{code:string;date:string}>()
@@ -15,7 +16,6 @@ const result=ref<Projection>(),saved=ref<IndustryVersion>(),original=ref<Industr
 const versions=ref<IndustryVersion[]>([]),archive=ref(false),asOf=ref('')
 const archivePanel=ref<InstanceType<typeof IndustryArchive>>(),archiveRelease=ref('')
 const busy=ref(false),saving=ref(false),pending=ref(false),error=ref(''),calcError=ref(''),archiveError=ref('')
-const dates=computed(()=>[...(ctx.value?.dates||[])].reverse())
 const names=['','一季报','半年报','三季报']
 const suffix=computed(()=>['','-03-31','-06-30','-09-30'][quarters.value])
 const period=computed(()=>year.value+suffix.value)
@@ -112,12 +112,11 @@ function selectCompany(symbol:string,date:string,run?:IndustryAdvice){
 defineExpose({selectCompany,canLeave:discard})
 onMounted(()=>void load(companyNames[props.code]?props.code:'600900',props.date))
 onUnmounted(()=>{window.clearTimeout(timer);sequence++;fetching++;listing++})
-function change(e:Event,key:'code'|'date'|'year'|'quarters'){
+function change(e:Event,key:'code'|'year'|'quarters'){
   const el=e.target as HTMLSelectElement,value=el.value
-  el.value=String({code:code.value,date:ctx.value?.date,year:year.value,quarters:quarters.value}[key])
+  el.value=String({code:code.value,year:year.value,quarters:quarters.value}[key])
   if(!discard())return
   if(key==='code')void load(value,ctx.value?.date||'')
-  else if(key==='date')void load(code.value,value)
   else{
     if(key==='year'){
       year.value=Number(value)
@@ -231,9 +230,8 @@ function download(){
     </div>
     <template v-if="!archive&&ctx">
       <div class="controls">
-        <label>资料截止日 · 收盘<select aria-label="资料截止日 · 收盘" :value="ctx.date" @change="change($event,'date')">
-          <option v-for="d in dates" :value="d" :key="d">{{d}}</option>
-        </select></label>
+        <TradingDayPicker label="资料截止日 · 收盘" show-label :model-value="ctx.date" :dates="ctx.dates"
+          :disabled="busy||saving" @update:model-value="selectCompany(code,$event)"/>
         <label>财年<select aria-label="财年" :value="year" @change="change($event,'year')">
           <option v-for="n in Number(ctx.date.slice(0,4))-1989" :key="n" :value="Number(ctx.date.slice(0,4))+1-n">{{Number(ctx.date.slice(0,4))+1-n}}</option>
         </select></label>

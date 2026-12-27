@@ -12,6 +12,10 @@ struct Store {
     void save(const json& state) const;
     json plans(const std::string& code) const;
     void save_plans(const std::string& code,const json& versions) const;
+    json saved_screens() const;
+    json saved_screen(const std::string& id) const;
+    void save_screen(const json& summary,const json& details) const;
+    bool delete_screen(const std::string& id) const;
     json portfolio(const std::string& section) const;
     void save_portfolio(const std::string& section,long long revision,const json& data) const;
     json note_summaries(bool include_drafts) const;

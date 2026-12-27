@@ -19,6 +19,8 @@ const categories=[
   {name:'未查到财报',match:(r:HistoryRow)=>!r.filings},
   {name:'未查到股本',match:(r:HistoryRow)=>!r.shares},
   {name:'派现金额待核',match:(r:HistoryRow)=>r.unverified>0},
+  {name:'滚动股息率缺失',match:(r:HistoryRow)=>r.strict_yield==null},
+  {name:'财报或股本有修订',match:(r:HistoryRow)=>r.filing_revisions+r.share_revisions>0},
   {name:'采集异常',match:(r:HistoryRow)=>!!r.fail_reason},
   {name:'已退市',match:(r:HistoryRow)=>!!r.delisted}
 ]
@@ -73,7 +75,7 @@ watch(()=>props.release,()=>{if(props.active&&!dirty.value)void inspect()})
 onUnmounted(()=>{seq++;jobSeq++;window.clearTimeout(timer)})
 </script>
 <template>
-  <section class="panel stack history" aria-label="历史数据与补采">
+  <section id="history-coverage" class="panel stack history" aria-label="历史数据与补采">
     <div class="edge">
       <div class="inline"><h2>历史数据与补采</h2><span class="tag">{{jobLabels[job.status]}}</span></div>
       <div class="inline">
@@ -113,9 +115,10 @@ onUnmounted(()=>{seq++;jobSeq++;window.clearTimeout(timer)})
           <span>已核交易日 <b>{{data.days}}</b></span><span>已核名单 <b>{{data.roster_days}} 日</b></span>
           <span>行情有缺口 <b>{{rows.filter(r=>r.missing).length}} 家</b></span>
           <span>派现金额待核 <b>{{rows.reduce((n,r)=>n+r.unverified,0)}} 笔</b></span>
+          <span>名单待核 <b>{{data.roster_gaps?.length||0}} 日</b></span>
         </div>
         <p>日历来源　{{data.calendar_source||'待核实'}}。仅按已确认的交易日核对行情，停牌单列。日历或名单未核实的日期不能推算全市场覆盖率。</p>
-        <p>按区间补采日线、财报、股本和派息资料，优先补缺。任务完成后请核对仍有缺口的记录。补采不调用 DeepSeek。</p>
+        <p>按区间补采日线、财报、股本和派息资料。派现金额按截止日可见的全部历史事件统计。导出清单可逐笔查看除息日、缺失字段、披露时间和原始来源。补采不调用 DeepSeek。</p>
       </div>
       <div class="edge">
         <div class="inline">
@@ -146,6 +149,7 @@ onUnmounted(()=>{seq++;jobSeq++;window.clearTimeout(timer)})
                 <p v-if="r.absence_observed">首次观察到缺席 {{r.absence_observed}}，退市状态仍需核实。</p>
                 <p>日历内应查 {{r.expected}} 日，有价 {{r.priced-r.outside_calendar}} 日。另有 {{r.outside_calendar}} 个有价日尚未核实交易日历。</p>
                 <p>每股派息覆盖　{{period(r.dps_since,r.dps_until)}}　数据来源　{{r.source||'待核'}}</p>
+                <p>截止日滚动股息率（A 股）　{{r.strict_yield==null?r.strict_reason||'待核':r.strict_yield.toFixed(4)+'%'}}　财报修订 {{r.filing_revisions}} 次　股本修订 {{r.share_revisions}} 次</p>
                 <p v-if="r.fail_reason" class="warn">{{r.fail_reason}}</p>
                 <div class="inline gaps" v-if="r.gaps.length">行情缺口
                   <button v-for="g in r.gaps" :key="g.start" :disabled="blocked" @click="collect([r.code],g)">补采 {{period(g.start,g.end)}}（{{g.count}} 日）</button>

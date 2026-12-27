@@ -100,9 +100,12 @@ Records annual_records(const json& c,const std::string& day){
             if(!p.ends_with("-12-31")||p>day||!visible(pub,day))continue;
             int year=std::stoi(p.substr(0,4));
             auto& found=years[year];
-            if(!found||publication_key(found->at("pub"))<=publication_key(pub))found=&item;
+            if(!found||publication_key(found->at("pub"))<publication_key(pub)||
+               (publication_key(found->at("pub"))==publication_key(pub)&&
+                !found->value("verified",false)&&!found->value("cancelled",false)))found=&item;
         }
     }
+    std::erase_if(years,[](const auto& entry){return entry.second->value("cancelled",false);});
     return years;
 }
 void liquidity_basis(json& row,const json& c,const std::string& day){
@@ -126,10 +129,11 @@ void liquidity_basis(json& row,const json& c,const std::string& day){
     row["net_debt_adjusted"]=value(difference(number(row,"debt"),available));
 }
 struct Payments {
+    const json& company;
     std::string since,until;
     bool multi_class;
     std::map<std::string,const json*> latest;
-    Payments(const json& c,const std::string& day):multi_class(c.value("has_h",false)){
+    Payments(const json& c,const std::string& day):company(c),multi_class(c.value("has_h",false)){
         for(auto& d:c.at("dividends")){
             if(!visible(d.at("pub").get<std::string>(),day))continue;
             auto& current=latest[d.at("id").get<std::string>()];
@@ -144,7 +148,8 @@ struct Payments {
         auto from=std::to_string(start)+"-01-01";
         auto to=std::to_string(end)+"-12-31";
         auto required=payout?std::min(day,std::to_string(end+1)+"-12-31"):to;
-        if(multi_class||since.empty()||since>from||until<required||to>day)return {};
+        if(multi_class||to>day)return {};
+        if((since.empty()||since>from||until<required)&&!dividend_review(company,day,from))return {};
         double total=0;
         for(const auto& [key,p]:latest){
             const auto& d=*p;
@@ -261,12 +266,7 @@ json financial_history(const json& c,const std::string& day){
         eps=number(rows.front(),"eps");
         if(eps)eps_basis="年报基本每股收益";
         else{
-            const json* shares=nullptr;
-            for(const auto& entry:c.at("shares")){
-                if(entry.at("date")>day||!visible(entry.at("pub").get<std::string>(),day))continue;
-                if(!shares||entry.at("date")>shares->at("date")||
-                    (entry.at("date")==shares->at("date")&&publication_key(entry.at("pub"))>publication_key(shares->at("pub"))))shares=&entry;
-            }
+            const json* shares=effective_shares(c,day);
             if(shares)eps=ratio(number(rows.front(),"profit"),number(*shares,"total"),1);
             if(eps)eps_basis="年报归母净利润 ÷ 所选日总股本（估算）";
         }

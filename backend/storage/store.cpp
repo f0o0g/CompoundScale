@@ -1,5 +1,7 @@
 #include "storage/store.hpp"
 #include <map>
+#include <fstream>
+#include <algorithm>
 #include <regex>
 #ifdef CS_POSTGRES
 #include <libpq-fe.h>
@@ -31,6 +33,7 @@ Store::Store(fs::path root):dir(std::move(root)),pg(!env("CS_DATABASE_URL").empt
 #ifdef CS_POSTGRES
         Db{}.sql(read_file("db/migrations/001_snapshot.sql"));
         Db{}.sql(read_file("db/migrations/002_portfolio.sql"));
+        Db{}.sql(read_file("db/migrations/003_saved_screens.sql"));
 #else
         throw std::runtime_error("配置了数据库，请启用 CS_POSTGRES 构建");
 #endif
@@ -58,7 +61,7 @@ json read_part(const fs::path& parts,const json& ref){
 }
 bool disclosure(const string& key){
     return key=="filings"||key=="shares"||key=="earnings"||key=="financials"||
-           key=="cash_notes"||key=="dividends";
+           key=="cash_notes"||key=="dividends"||key=="dividend_reviews";
 }
 json split_snapshot(const fs::path& parts,const Market& m,const string& source){
     json snapshot={{"layout","market-parts-v1"},{"source",source},{"updated_at",m.updated},
@@ -253,6 +256,82 @@ void Store::save_portfolio(const std::string& section,long long revision,const j
 #endif
     // The single local writer holds App::portfolio_mutex across read and commit.
     atomic_write(file,json{{"revision",revision+1},{"data",data}}.dump());
+}
+
+namespace {
+fs::path screen_path(const fs::path& dir,const std::string& id){
+    static const std::regex valid("[0-9a-f]{24}");
+    if(!std::regex_match(id,valid))throw std::invalid_argument("选股记录编号无效");
+    return dir/"private"/"screens"/(id+".jsonl");
+}
+}
+json Store::saved_screens()const{
+    json list=json::array();
+#ifdef CS_POSTGRES
+    if(pg){
+        auto r=Db{}.sql("SELECT summary FROM cs.saved_screen WHERE owner_id='owner'");
+        for(int i=0;i<PQntuples(r.get());++i)list.push_back(json::parse(PQgetvalue(r.get(),i,0)));
+    }else
+#endif
+    {
+        // A small first line keeps listing independent of the number of stocks saved.
+        const auto folder=dir/"private"/"screens";
+        if(fs::exists(folder))for(const auto& file:fs::directory_iterator(folder)){
+            if(file.path().extension()!=".jsonl")continue;
+            std::ifstream input(file.path(),std::ios::binary);
+            std::string header;
+            if(!std::getline(input,header))throw std::runtime_error("历史选股摘要读取失败");
+            list.push_back(json::parse(header));
+        }
+    }
+    std::sort(list.begin(),list.end(),[](const json& a,const json& b){
+        return a.at("created_at")!=b.at("created_at")?a.at("created_at")>b.at("created_at"):a.at("id")>b.at("id");
+    });
+    return {{"screens",std::move(list)}};
+}
+void Store::save_screen(const json& summary,const json& details)const{
+    auto id=summary.at("id").get<std::string>();
+    auto file=screen_path(dir,id);
+#ifdef CS_POSTGRES
+    if(pg){
+        Db{}.sql("INSERT INTO cs.saved_screen(owner_id,id,release_id,summary,details) "
+                 "VALUES('owner',$1,$2,$3::json,$4::json)",
+                 {id,summary.at("release_id").get<std::string>(),summary.dump(),details.dump()});
+        return;
+    }
+#endif
+    atomic_write(file,summary.dump()+"\n"+details.dump()+"\n");
+}
+json Store::saved_screen(const std::string& id)const{
+    auto file=screen_path(dir,id);
+    json record;
+#ifdef CS_POSTGRES
+    if(pg){
+        auto r=Db{}.sql("SELECT summary,details FROM cs.saved_screen WHERE owner_id='owner' AND id=$1",{id});
+        if(!PQntuples(r.get()))return nullptr;
+        record=json::parse(PQgetvalue(r.get(),0,0));
+        record.update(json::parse(PQgetvalue(r.get(),0,1)));
+    }else
+#endif
+    {
+        if(!fs::exists(file))return nullptr;
+        auto bytes=read_file(file);
+        auto split=bytes.find('\n');
+        if(split==std::string::npos)throw std::runtime_error("历史选股记录不完整");
+        record=json::parse(bytes.substr(0,split));
+        record.update(json::parse(bytes.substr(split+1)));
+    }
+    return record;
+}
+bool Store::delete_screen(const std::string& id)const{
+    auto file=screen_path(dir,id);
+#ifdef CS_POSTGRES
+    if(pg){
+        auto r=Db{}.sql("DELETE FROM cs.saved_screen WHERE owner_id='owner' AND id=$1 RETURNING id",{id});
+        return PQntuples(r.get())!=0;
+    }
+#endif
+    return fs::remove(file);
 }
 
 static fs::path plans_path(const fs::path& dir,const std::string& code){

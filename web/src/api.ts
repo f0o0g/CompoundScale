@@ -1,5 +1,24 @@
 export interface Session {username:string;demo:boolean;mode:string;deepseek_enabled:boolean;can_manage_notes:boolean}
-export interface Job {id?:string;status:string;message?:string;updated_at?:string;scope?:string;progress?:string;watch_warning?:boolean}
+export interface Job {
+  id?:string;status:'idle'|'running'|'waiting'|'failed'|'success';message?:string;updated_at?:string;scope?:string
+  progress?:string;watch_warning?:boolean;phase?:'close'|'late'|'manual';trigger?:'manual'|'scheduled'|'catchup'|'retry'
+  target_date?:string;actual_date?:string;started_at?:string;finished_at?:string;duration_seconds?:number
+  attempt?:number;next_retry_at?:string;retryable?:boolean;release_id?:string;changed?:boolean;reason?:string
+  sources?:{name:string;status:string;count?:number;message?:string}[]
+  changes?:{added:number;updated:number;cancelled:number;affected:number}
+  counts?:{priced:number;suspended:number;untraded:number;missing:number}
+  market_date?:string;expected_date?:string;calendar_known?:boolean;auto_refresh?:boolean;stale?:boolean
+  gaps?:string[];calendar_source?:string;calendar_warning?:string;journal_warning?:string
+  current_counts?:{priced:number;suspended:number;untraded:number;missing:number}
+  next_run_at?:string;last_checked_at?:string;last_published_at?:string;current_release_id?:string
+}
+export interface JobPage {
+  jobs:Job[];page:number;page_size:number;total:number;latest:Job
+  summary:{
+    month:string;period_start?:string;period_end?:string;days:number;on_time:number;late:number;recovered:number
+    failed:number;missing:number;avg_duration_seconds:number|null
+  }
+}
 export interface Budget {month:string;limit:number;spent:number;reserved:number;remaining:number;live_available:boolean;pending:{request_id:string;month:string;reserved:number}[]}
 export const metrics = ['pe','pb','yield'] as const
 export type Key = typeof metrics[number]
@@ -20,6 +39,21 @@ export interface Screen {
   calendar_known:boolean;calendar_source:string;roster_source:string;labels_historical:boolean
   status_counts?:Record<Key|'dps_yield',{valid:number;na:number;missing:number}>
 }
+export type FilterKey=Key|'dps_yield'|'roe'|'roic'|'fcf'|'debt_ratio'|'cash_conversion_5y'|'interest_coverage'
+export type SortKey=FilterKey|'code'|'close'|'year'
+export interface ScreenFilters {
+  board:string;industry:string;query:string;only_favorites:boolean;favorites:string[]
+  status:number;sort:SortKey;direction:number;finance_view:boolean;page_size:number
+  metrics:Record<FilterKey,{op:'<'|'≤'|'>'|'≥';value:''|number}>
+}
+export interface ScreenSummary {
+  id:string;name:string;created_at:string;count:number
+  date:string;basis:Basis;view:View;universe:string;release_id:string
+}
+export interface ScreenDraft extends Omit<ScreenSummary,'id'|'name'|'count'|'created_at'> {
+  filters:ScreenFilters;codes:string[]
+}
+export interface SavedScreen extends ScreenSummary,ScreenDraft {rows:Stock[]}
 export interface AnnualRow {
   period:string;pub:string|null;source?:string
   [key:string]:string|number|null|undefined

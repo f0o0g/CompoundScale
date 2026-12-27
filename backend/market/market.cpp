@@ -18,16 +18,36 @@ json import_batch(const fs::path& dir) {
     }
     std::string batch;
     std::set<std::string> names;
+    std::map<std::string,std::string> originals;
     for(auto& f:manifest.at("files")){
         auto name=f.at("path").get<std::string>();
         fs::path rel(name);
         require(!name.empty()&&!rel.has_root_path()&&name.find("..")==std::string::npos&&names.insert(name).second,"非法或重复文件名");
         auto bytes=read_file(dir/rel);
         require(sha256(bytes)==s(f,"sha256"),"文件校验失败，保留已有发布版本");
+        if(name.starts_with("evidence-"))originals[name]=s(f,"sha256");
         if(name=="batch.json")batch=std::move(bytes);
     }
     require(!batch.empty(),"缺少 batch.json");
     auto data=json::parse(batch);
+    if(data.contains("evidence_files")){
+        require(data.at("evidence_files").is_object(),"原件索引无效");
+        for(const auto& [path,hash]:data.at("evidence_files").items())
+            require(hash.is_string()&&path=="evidence-"+hash.get<std::string>()+".bin"&&
+                    originals.count(path)&&hash.get_ref<const std::string&>()==originals.at(path),"分红或财报原件未列入校验清单");
+    }
+    for(const auto& company:data.at("securities")){
+        for(auto key:{"shares","filings","dividends","dividend_reviews"}){
+            if(!company.contains(key))continue;
+            for(const auto& r:company.at(key)){
+                if(!r.value("verified",false)&&std::string_view(key)!="dividend_reviews")continue;
+                auto path=s(r,"raw_path");
+                require(r.value("verified",false)&&!s(r,"locator").empty()&&s(r,"source").starts_with("https://")&&
+                        data.contains("evidence_files")&&data.at("evidence_files").contains(path)&&
+                        originals.count(path)&&originals.at(path)==s(r,"raw_sha256"),"人工核验记录缺少可追溯原件");
+            }
+        }
+    }
     if(s(data,"universe")=="sse_a")require(manifest.contains("codes"),"全市场批次缺少证券清单");
     if(manifest.contains("codes")){
         std::set<std::string> received;
@@ -144,6 +164,18 @@ Market::Market(json batch,std::string ts,std::string kind):
             auto d=s(q,"date");
             require(valid_date(d)&&d<=latest&&prev!=d&&(!full||active(c,d)),"行情重复或日期无效");
             require(q.at("close").is_null()||(q.at("close").is_number()&&q.at("close")>0),"收盘价错误");
+            for(auto k:{"open","high","low","volume","amount"}){
+                if(!q.contains(k)||q.at(k).is_null())continue;
+                const bool quantity=std::string_view(k)=="volume"||std::string_view(k)=="amount";
+                require(q.at(k).is_number()&&(quantity?q.at(k)>=0:q.at(k)>0),"行情价格、成交量或成交额无效");
+                if(!quantity){
+                    require(priced_quote(q),"无成交行情不能补入开高低价");
+                    if(q.contains("high")&&q.at("high").is_number())
+                        require(q.at("high")>=q.at(k)&&q.at("high")>=q.at("close"),"最高价低于成交价");
+                    if(q.contains("low")&&q.at("low").is_number())
+                        require(q.at("low")<=q.at(k)&&q.at("low")<=q.at("close"),"最低价高于成交价");
+                }
+            }
             if(current&&d==latest&&priced_quote(q))++priced;
             for(auto key:{"h_time","fx_time"})if(!s(q,key).empty())require(published(s(q,key)),"报价时点格式错误");
             all.insert(d);prev=d;
@@ -162,6 +194,20 @@ Market::Market(json batch,std::string ts,std::string kind):
                 auto& old=revisions[k];
                 require(!old||*old==r,"同一记录的相同版本存在冲突");
                 old=&r;
+            }
+        }
+        if(c.contains("dividend_reviews")){
+            require(c.at("dividend_reviews").is_array(),"分红核验记录格式错误");
+            std::set<std::string> reviews;
+            for(const auto& r:c.at("dividend_reviews")){
+                auto start=s(r,"since"),end=s(r,"until"),pub=s(r,"pub");
+                require(published(pub)&&valid_date(start)&&valid_date(end)&&start<=end&&end<=latest&&
+                        r.at("ids").is_array()&&r.at("zero").is_boolean()&&r.at("zero")==r.at("ids").empty()&&
+                        (!r.at("ids").empty()||pub.substr(0,10)>=end)&&
+                        reviews.insert(start+"|"+end+"|"+publication_key(pub)).second,"分红核验区间、零分红依据或版本无效");
+                std::set<std::string> ids;
+                for(const auto& id:r.at("ids"))
+                    require(id.is_string()&&id!=""&&ids.insert(id.get<std::string>()).second,"分红核验编号无效或重复");
             }
         }
         for(auto key:{"dividend_since","dividend_until","dps_since","dps_until"})

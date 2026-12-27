@@ -42,15 +42,8 @@ struct Line {
     }
 };
 const json* latest_income(const json& c,const string& day) {
-    const json* selected=nullptr;
-    for(auto table:{"filings","earnings"})if(c.contains(table)){
-        for(const auto& f:c.at(table)){
-            if(f.at("period")>day||!visible(text(f,"pub"),day))continue;
-            if(!selected||f.at("period")>selected->at("period")||
-               (f.at("period")==selected->at("period")&&publication_key(f.at("pub"))>=publication_key(selected->at("pub"))))selected=&f;
-        }
-    }
-    return selected;
+    const auto records=income_versions(c,day,true);
+    return records.empty()?nullptr:records.rbegin()->second;
 }
 }
 json research_evidence(const Market& market,const string& code,const string& date) {

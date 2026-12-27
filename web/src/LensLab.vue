@@ -4,6 +4,7 @@ import {api,errorText,num,params,type Session,type Stock,type Budget} from './ap
 import {stances,type Lens,type EvidenceSet,type StudyRow,type Study,type Verdict,type Preview,type DocumentInfo} from './lens'
 import LensReport from './LensReport.vue'
 import StockPicker from './StockPicker.vue'
+import TradingDayPicker from './TradingDayPicker.vue'
 
 const props=defineProps<{stocks:Stock[];dates:string[];code:string;date:string;active:boolean;session:Session;
   skills:Lens[];docs:DocumentInfo[];busy:boolean;budget?:Budget}>()
@@ -64,11 +65,6 @@ function selectCompany(symbol:string,day:string){
   if(!canLeave())return false
   edit();code.value=symbol;date.value=day;void readCards()
   return true
-}
-function changeDate(event:Event){
-  const target=event.target as HTMLSelectElement,requested=target.value
-  target.value=date.value
-  selectCompany(code.value,requested)
 }
 async function refresh(){
   rows.value=(await api<{runs:StudyRow[]}>('/research')).runs.filter(r=>r.kind==='lens').reverse()
@@ -192,10 +188,8 @@ const status=(r:StudyRow)=>r.stance?stances[r.stance]:r.status==='preview'?'待�
     <div class="inline" v-if="!record">
       <StockPicker :model-value="code" label="流派研究公司" :stocks="stocks" :fallback-name="snapshot?.name"
         :disabled="working||busy" @update:model-value="selectCompany($event,date)"/>
-      <select :value="date" @change="changeDate" aria-label="研究收盘日">
-        <option v-if="!dates.includes(date)" :value="date">{{date}}</option>
-        <option v-for="d in dates" :key="d" :value="d">{{d}} 收盘</option>
-      </select>
+      <TradingDayPicker label="研究收盘日" :model-value="date" :dates="dates" :disabled="working||busy||loading"
+        @update:model-value="selectCompany(code,$event)"/>
       <small v-if="loading">读取当时可见的资料…</small>
       <small v-else-if="snapshot">本地财务依据 {{cards.length}} 项</small>
     </div>

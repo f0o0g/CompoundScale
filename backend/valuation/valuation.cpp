@@ -4,6 +4,7 @@
 #include <cmath>
 #include <map>
 #include <optional>
+#include <set>
 namespace cs {
 using Money=std::int64_t;
 using Amount=std::optional<Money>;
@@ -61,17 +62,68 @@ static void cite(json& refs,const json& record,std::string label) {
     if(!source.empty())refs.push_back(source);
     if(!str(record,"pub_evidence").empty())refs.push_back(str(record,"pub_evidence"));
 }
+std::map<std::string,const json*> income_versions(const json& company,const std::string& day,bool include_filings){
+    std::map<std::string,const json*> periods;
+    for(const auto table:{"earnings","filings"}){
+        if(!company.contains(table))continue;
+        for(const auto& f:company.at(table)){
+            bool reviewed=f.value("verified",false)||f.value("cancelled",false);
+            if(!include_filings&&std::string_view(table)=="filings"&&!reviewed)continue;
+            if(f.at("period")>day||!visible(f.at("pub"),day))continue;
+            auto& current=periods[f.at("period").get_ref<const std::string&>()];
+            auto stamp=publication_key(f.at("pub"));
+            if(!current||stamp>publication_key(current->at("pub"))||
+               (reviewed&&stamp==publication_key(current->at("pub"))))current=&f;
+        }
+    }
+    std::erase_if(periods,[](const auto& row){return row.second->value("cancelled",false);});
+    return periods;
+}
+const json* effective_shares(const json& c,const std::string& day){
+    std::map<std::string,const json*> changes;
+    for(const auto& s:c.at("shares")){
+        if(s.at("date")>day||!visible(s.at("pub"),day))continue;
+        auto& row=changes[s.at("date").get_ref<const std::string&>()];
+        if(!row||publication_key(row->at("pub"))<publication_key(s.at("pub")))row=&s;
+    }
+    for(auto it=changes.rbegin();it!=changes.rend();++it)
+        if(!it->second->value("cancelled",false))return it->second;
+    return nullptr;
+}
+const json* dividend_review(const json& c,const std::string& day,const std::string& start){
+    if(!c.contains("dividend_reviews"))return nullptr;
+    const json* review=nullptr;
+    for(const auto& entry:c.at("dividend_reviews")){
+        if(entry.at("since")>start||entry.at("until")<day||!visible(entry.at("pub"),day))continue;
+        if(!review||publication_key(entry.at("pub"))>publication_key(review->at("pub")))review=&entry;
+    }
+    if(!review||review->value("cancelled",false)||!review->value("verified",false))return nullptr;
+    const auto& ids=review->at("ids");
+    auto expected=ids.get<std::set<std::string>>();
+    if(expected.size()!=ids.size()||review->at("zero")!=expected.empty())return nullptr;
+    std::map<std::string,const json*> events;
+    for(const auto& d:c.at("dividends")){
+        if(!visible(d.at("pub"),day))continue;
+        auto& last=events[d.at("id").get_ref<const std::string&>()];
+        if(!last||publication_key(last->at("pub"))<publication_key(d.at("pub")))last=&d;
+    }
+    // A later change to the amount invalidates the earlier sign-off even
+    // when the event identifier, number of payments and dates still match.
+    for(const auto& [id,p]:events){
+        if(p->at("ex")<review->at("since")||p->at("ex")>review->at("until")||p->value("cancelled",false))continue;
+        auto event_time=publication_key(p->at("pub")),checked=publication_key(review->at("pub"));
+        const bool known=checked.size()==10?event_time.substr(0,10)<=checked:
+            event_time<=checked&&(event_time.size()>10||event_time<checked.substr(0,10));
+        if(!expected.erase(id)||!p->value("verified",false)||!known)return nullptr;
+    }
+    return expected.empty()?review:nullptr;
+}
 json valuation(const json& c,const std::string &day,bool annual,bool whole){
     const auto& quotes=c.at("quotes");
     auto qi=std::lower_bound(quotes.begin(),quotes.end(),day,[](const json& q,const std::string& d){
         return q.at("date").get_ref<const std::string&>()<d;
     });
-    const json *q=qi!=quotes.end()&&qi->at("date")==day?&*qi:nullptr,*cap=nullptr;
-    for(auto& s:c.at("shares")){
-        if(str(s,"date")>day||!visible(str(s,"pub"),day))continue;
-        if(!cap||s.at("date")>cap->at("date")||(s.at("date")==cap->at("date")&&
-            publication_key(s.at("pub"))>publication_key(cap->at("pub"))))cap=&s;
-    }
+    const json *q=qi!=quotes.end()&&qi->at("date")==day?&*qi:nullptr,*cap=effective_shares(c,day);
     std::map<std::string,const json*> reports;
     for(const auto& r:c.at("filings")){
         std::string p=str(r,"period"),pub=str(r,"pub");
@@ -79,6 +131,7 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
         auto& record=reports[p];
         if(!record||publication_key(record->at("pub"))<publication_key(pub))record=&r;
     }
+    std::erase_if(reports,[](const auto& entry){return entry.second->value("cancelled",false);});
     const json *fy=nullptr;
     for(auto it=reports.rbegin();it!=reports.rend();++it)
         if(it->first.substr(4)=="-12-31"){fy=it->second;break;}
@@ -144,15 +197,21 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
         const auto begin=str(c,since);
         return !begin.empty()&&begin<=start&&str(c,until)>=day;
     };
+    const auto* review=dividend_review(c,day,start);
     if(annual&&!fy)divErr="缺少年报";
-    else if(!covered("dividend_since","dividend_until"))divErr="分红记录覆盖不足";
+    else if(!review){
+        if(!covered("dividend_since","dividend_until"))divErr="分红记录覆盖不足";
+        if(c.contains("dividend_reviews"))for(const auto& r:c.at("dividend_reviews"))
+            if(r.at("since")<=start&&r.at("until")>=day&&visible(r.at("pub"),day))
+                divErr="分红记录已变更，需重新核对";
+    }
 
     // Per-share distributions are observed independently of verified aggregate
     // cash payments. The denominator is always the unadjusted A-share close.
     std::string dpsErr;
     if(!price||*price<=0)dpsErr=no_price;
     else if(annual&&!fy)dpsErr="缺少年报";
-    else if(!covered("dps_since","dps_until"))dpsErr="每股派息记录覆盖不足";
+    else if(!review&&!covered("dps_since","dps_until"))dpsErr="每股派息记录覆盖不足";
     std::map<std::string,const json*> events;
     if(divErr.empty()||dpsErr.empty()){
         for(const auto& entry:c.at("dividends")){
@@ -190,7 +249,8 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
         }
         if(divErr.empty()){
             cash=sum;
-            ds.push_back("已核对分红区间 "+str(c,"dividend_since")+" 至 "+str(c,"dividend_until"));
+            if(review)cite(ds,*review,"已核对分红区间 "+str(*review,"since")+" 至 "+str(*review,"until"));
+            else ds.push_back("已核对分红区间 "+str(c,"dividend_since")+" 至 "+str(c,"dividend_until"));
         }
     }
     long double per_share=0;

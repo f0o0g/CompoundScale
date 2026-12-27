@@ -189,7 +189,9 @@ void App::backfill(string id){
             auto base=market();
             const auto input=dir/"base.json";
             atomic_write(input,base->data.dump());
-            const bool merged=run_collector("collector.history",{"--output",dir.string(),"--merge"});
+            std::vector<string> args{"--output",dir.string(),"--merge"};
+            if(base->data.contains("evidence_files"))args.insert(args.end(),{"--previous",source});
+            const bool merged=run_collector("collector.history",std::move(args));
             std::error_code ec;
             fs::remove(input,ec);
             if(!merged)throw std::runtime_error("历史合并未完成");
@@ -201,10 +203,14 @@ void App::backfill(string id){
                 verify_merge(*base,*next);
                 if(next->version!=base->version){
                     store.publish(*next,dir.string());
-                    std::lock_guard guard(market_mutex);
-                    release=next->version;
-                    current=std::move(next);
-                    source=dir.string();
+                    {
+                        std::lock_guard guard(market_mutex);
+                        release=next->version;
+                        current=std::move(next);
+                        source=dir.string();
+                    }
+                    try{reconcile_gaps();}
+                    catch(const std::exception&){std::cerr<<"历史缺口将在重启时重新核对\n";}
                 }else release=base->version;
                 status=report.at("failed")==0?"success":"partial";
                 message=status=="success"?"历史资料已核验，请查看覆盖情况":"已合并可用资料，部分证券仍需核对";

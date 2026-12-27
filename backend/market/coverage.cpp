@@ -15,15 +15,20 @@ string text(const json& item,const char* key){
 void disclosures(json& row,const json& company,const string& end){
     for(const auto table:{"filings","shares"}){
         bool filings=string(table)=="filings";
-        std::set<string> dates;
+        std::map<string,const json*> dates;
+        size_t versions=0;
         for(const auto& r:company.at(table)){
             const auto& date=r.at(filings?"period":"date").get_ref<const string&>();
             if(date>end||!visible(r.at("pub"),end))continue;
-            dates.insert(date);
+            ++versions;
+            auto& current=dates[date];
+            if(!current||publication_key(r.at("pub"))>publication_key(current->at("pub")))current=&r;
         }
+        row[filings?"filing_revisions":"share_revisions"]=versions-dates.size();
+        std::erase_if(dates,[](const auto& kv){return kv.second->value("cancelled",false);});
         // Count each reporting period once, including after a restatement.
         row[table]=dates.size();
-        row[filings?"first_filing":"first_share"]=dates.empty()?"":*dates.begin();
+        row[filings?"first_filing":"first_share"]=dates.empty()?"":dates.begin()->first;
     }
     std::map<string,const json*> latest;
     for(const auto& r:company.at("dividends")){
@@ -31,15 +36,22 @@ void disclosures(json& row,const json& company,const string& end){
         auto& current=latest[r.at("id").get<string>()];
         if(!current||publication_key(r.at("pub"))>publication_key(current->at("pub")))current=&r;
     }
-    size_t count=0,unverified=0;
-    for(const auto& [_,r]:latest){
+    size_t count=0;
+    auto& tasks=row["pending_dividends"]=json::array();
+    for(const auto& [id,r]:latest){
         if(r->at("ex")>end||r->value("cancelled",false))continue;
         ++count;
-        auto number=[&](const char* k){return r->contains(k)&&r->at(k).is_number();};
-        if(!number("cash_a")&&!(number("base_a")&&(number("per_ten")||number("dps_a"))))++unverified;
+        auto positive=[&](const char* k){return r->contains(k)&&r->at(k).is_number()&&r->at(k)>0;};
+        if(!positive("cash_a")&&!(positive("base_a")&&(positive("per_ten")||positive("dps_a")))){
+            tasks.push_back({{"id",id},{"ex",r->at("ex")},{"year",r->at("year")},{"pub",r->at("pub")},
+                             {"source",text(*r,"source")},{"reason",positive("base_a")?"缺税前派息金额":"缺总额及参与分配股数"}});
+        }
     }
     row["dividends"]=count;
-    row["unverified"]=unverified;
+    row["unverified"]=tasks.size();
+    auto v=valuation(company,end,false,false);
+    row["strict_reason"]=v.at("reason").at("yield");
+    row["strict_yield"]=v.at("yield");
 }
 }
 
@@ -63,6 +75,12 @@ json Market::coverage(string start,string end)const{
         for(const auto& day:cal.at("dates"))if(day>=start&&day<=end)calendar.insert(day.get<string>());
     }
     size_t roster_days=0;
+    auto roster_gaps=json::array();
+    for(const auto& day:calendar){
+        if(data.contains("rosters")&&data.at("rosters").contains(day))continue;
+        if(!data.contains("rosters")&&day==dates.back()&&data.value("universe","")=="sse_a")continue;
+        roster_gaps.push_back(day);
+    }
     if(data.contains("rosters")){
         for(const auto& [day,_]:data.at("rosters").items())if(day>=start&&day<=end)++roster_days;
     }else if(data.value("universe","")=="sse_a"&&end==dates.back()){
@@ -121,6 +139,7 @@ json Market::coverage(string start,string end)const{
     }
     json report={{"release_id",version},{"start",start},{"end",end},{"as_of",dates.back()},
                  {"calendar_source",source},{"days",calendar.size()},{"roster_days",roster_days}};
+    report["roster_gaps"]=std::move(roster_gaps);
     report["rows"]=std::move(rows);
     return report;
 }

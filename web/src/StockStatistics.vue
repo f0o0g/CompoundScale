@@ -3,6 +3,7 @@ import {computed,ref,watch} from 'vue'
 import {api,errorText,num,timestamp,type Stock} from './api'
 import type {DocumentInfo} from './lens'
 import StockPicker from './StockPicker.vue'
+import TradingDayPicker from './TradingDayPicker.vue'
 
 const props=defineProps<{active:boolean;docs:DocumentInfo[];stocks:Stock[];code:string;date:string;dates:string[]}>()
 const emit=defineEmits<{uploaded:[doc:DocumentInfo]}>()
@@ -116,6 +117,7 @@ function upload(event:Event){
 }
 const post=<T,>(action:string,body:object)=>api<T>('/research/statistics','POST',{code:symbol.value,action,...body})
 function extract(){
+ if(!props.dates.includes(date.value))return
  if(draft.value&&!window.confirm('将用本次提取替换当前股票的待核对草稿，继续吗？'))return
  void act(async()=>{
   ++request
@@ -148,7 +150,7 @@ function remove(action:'delete'|'discard',id:string){
    <form class="stack" @submit.prevent="extract">
     <div class="pick">
       <div class="security"><span class="label">股票</span><StockPicker v-model="symbol" :stocks="stocks" label="统计股票" :disabled="busy"/></div>
-      <label>收盘日<select v-model="date" required><option v-for="d in dates" :key="d">{{d}}</option></select></label>
+      <TradingDayPicker v-model="date" label="收盘日" show-label :dates="dates" :disabled="busy"/>
       <label>报告年度<input type="number" v-model.number="year" min="1990" max="2100" required></label>
       <label>报告期<select v-model="quarter"><option v-for="(end,i) in periodEnds" :key="end" :value="end">{{['一季报','半年报','三季报','年报'][i]}}</option></select></label>
     </div>
@@ -174,7 +176,7 @@ function remove(action:'delete'|'discard',id:string){
       <p v-else-if="source==='export'" class="muted">选择指定外部项目里的 DeepSeek 结果文件。仅解析所选文件，不读取项目目录中的其他内容。</p>
       <p v-else-if="source==='project'" class="muted">读取已生成的正文、引文和相同报告期的假设。切到年报可读取该次研究的全年测算。</p>
       <small v-else>仅取收盘日前已披露的财报，权限不足时保留其他可读字段。</small>
-      <button class="primary" :disabled="!usable||!symbol||busy">{{busy?'正在处理…':source==='tushare'?'查询并核对':'提取并核对'}} <Ico name="arrow"/></button>
+      <button class="primary" :disabled="!usable||!symbol||!dates.includes(date)||busy">{{busy?'正在处理…':source==='tushare'?'查询并核对':'提取并核对'}} <Ico name="arrow"/></button>
     </div>
    </form>
    <p v-if="error" class="notice" role="alert">{{error}}</p>

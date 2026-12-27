@@ -1,4 +1,6 @@
 #include "app/app.hpp"
+#include "market/saved.hpp"
+#include "market/disclosures.hpp"
 #include "notes/service.hpp"
 #include "valuation/forecast.hpp"
 #include "valuation/models.hpp"
@@ -114,7 +116,58 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         auto result=notes(app.store,user,admin,r.method,id,body);
         return respond(res,result.body,result.status);
     }
-    if(r.method=="POST"&&path=="/refreshes")return respond(res,app.refresh(),202);
+    if(path=="/refreshes"||path=="/jobs"||path.starts_with("/jobs/")){
+        if(user!="owner")return error(res,403,"仅本人可管理行情更新");
+        if(r.method=="POST"&&path=="/refreshes")return respond(res,app.refresh(),202);
+        if(r.method=="GET"&&path=="/jobs/latest")return respond(res,app.latest());
+        if(r.method=="GET"&&path=="/jobs"){
+            auto number=[&](const char* key,int fallback,int max){
+                auto value=param(r,key);
+                if(value.empty())return fallback;
+                if(value.size()>6||value.find_first_not_of("0123456789")!=std::string::npos)
+                    throw std::invalid_argument("分页参数无效");
+                auto n=std::stoi(value);
+                if(n<1||n>max)throw std::invalid_argument("分页参数超出范围");
+                return n;
+            };
+            return respond(res,app.jobs(number("page",1,999999),number("page_size",10,100)));
+        }
+        static const std::regex daily(R"(/jobs/([0-9a-f]{16})(/retry)?)");
+        std::smatch match;
+        if(std::regex_match(path,match,daily)){
+            const auto id=match[1].str();
+            auto record=app.find_job(id);
+            if(record.is_null())return error(res,404,"任务不存在");
+            if(!match[2].matched&&r.method=="GET")return respond(res,record);
+            if(match[2].matched&&r.method=="POST")return respond(res,app.refresh(id),202);
+        }
+        return error(res,404,"未找到该行情任务或操作");
+    }
+    if(path=="/saved-screens"||path.starts_with("/saved-screens/")){
+        if(user!="owner")return error(res,403,"仅本人可管理历史选股");
+        if(path=="/saved-screens"&&r.method=="POST"){
+            auto body=payload(r,path);
+            auto market=app.market(body.at("release_id").get<std::string>());
+            std::lock_guard guard(app.screens_mutex);
+            return respond(res,save_selection(app.store,*market,body));
+        }
+        std::lock_guard guard(app.screens_mutex);
+        if(path=="/saved-screens"){
+            if(r.method=="GET")return respond(res,app.store.saved_screens());
+        }else{
+            auto id=path.substr(15);
+            if(r.method=="GET"){
+                auto record=app.store.saved_screen(id);
+                if(record.is_null())return error(res,404,"找不到这份历史选股");
+                return respond(res,record);
+            }
+            if(r.method=="DELETE"){
+                if(!app.store.delete_screen(id))return error(res,404,"找不到这份历史选股");
+                return respond(res,{{"ok",true}});
+            }
+        }
+        return error(res,405,"不支持的历史选股操作");
+    }
     if(path=="/history/coverage"||path=="/history/jobs"){
         if(user!="owner")return error(res,403,"仅本人可访问历史数据与补采");
         if(path=="/history/coverage"&&r.method=="GET")
@@ -194,11 +247,6 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
     }
     if(r.method=="POST"&&path=="/valuation/liquidity")
         return respond(res,liquidity(payload(r,path)));
-    if(r.method=="GET"&&path.starts_with("/jobs/")){
-        auto job=app.latest();
-        if(path!="/jobs/latest"&&path.substr(6)!=job.value("id",""))return error(res,404,"任务不存在");
-        return respond(res,job);
-    }
     if(r.method=="GET"&&(path=="/screens"||path.starts_with("/securities/")||path.starts_with("/metrics/"))){
         auto market=app.market(param(r,"release_id"));
         auto day=param(r,"date"),view=param(r,"view"),basis=param(r,"basis"),universe=param(r,"universe");
@@ -209,6 +257,8 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         std::smatch m;
         static const std::regex security(R"(/securities/([0-9]{6})/history)"),metric(R"(/metrics/([^/]+)/evidence)");
         if(std::regex_match(path,m,security))return respond(res,market->history(m[1],day,view=="whole"));
+        static const std::regex audit(R"(/securities/([0-9]{6})/disclosures)");
+        if(std::regex_match(path,m,audit))return respond(res,disclosures(*market,m[1].str(),day));
         if(std::regex_match(path,m,metric))return respond(res,market->evidence(m[1]));
     }
     if(path.starts_with("/documents")||path.starts_with("/skills")||path.starts_with("/research")||path.starts_with("/budget")){

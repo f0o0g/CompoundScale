@@ -12,6 +12,7 @@ from .bulk import BALANCE, BONUS, CAPITAL, FLOW, INCOME, distributions, fetch_ta
 from .history_prices import PriceArchive
 from .history_events import apply_suspensions, suspension_url, suspensions
 from .universe import _fetch
+from .provenance import inherit_originals, original_files, protect_verified
 
 ERRORS = (KeyError, IndexError, TypeError, OSError, ValueError, OverflowError)
 
@@ -160,7 +161,7 @@ def download(folder, request):
 def _fill(old, fresh, by):
     """A backfill must never replace a disclosure already in the latest release."""
     versions = {(r[by], r["pub"]): r for r in old}
-    for r in fresh:
+    for r in protect_verified(old, fresh, by):
         versions.setdefault((r[by], r["pub"]), r)
     return [versions[k] for k in sorted(versions)]
 
@@ -233,7 +234,7 @@ def _remaining_gaps(stock, dates, rosters):
             (d not in rosters or rosters[d]["members"].get(stock["code"]) == stock["listed"])]
 
 
-def merge(folder, request):
+def merge(folder, request, previous=None):
     # The application supplies this base under the daily publication lock.
     # No network access is allowed during this step.
     batch = json.loads((folder / "base.json").read_bytes())
@@ -287,9 +288,11 @@ def merge(folder, request):
     _status(folder, len(seen), failed, message, usable)
     if not usable:
         return
+    originals = batch.get("evidence_files", {})
+    inherit_originals(previous, folder, originals)
     write_json(folder / "batch.json", batch)
     checksum = digest((folder / "batch.json").read_bytes())
-    files = [dict(path="batch.json", sha256=checksum), *data["files"]]
+    files = [dict(path="batch.json", sha256=checksum), *data["files"], *original_files(originals)]
     write_json(folder / "manifest.json", dict(complete=True, batch_id=checksum[:20], codes=list(stocks),
         from_date=min(s.get("coverage_from", batch["as_of"]) for s in stocks.values()), to_date=batch["as_of"],
         files=files, units=dict(amount="CNY", shares="shares", price="CNY/share")))
@@ -299,10 +302,14 @@ def main():
     parser = argparse.ArgumentParser(description="沪市历史补采")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--merge", action="store_true")
+    parser.add_argument("--previous", type=Path, help="合并时保留当前发布的已核验原件")
     args = parser.parse_args()
     try:
         request = json.loads((args.output / "request.json").read_bytes())
-        (merge if args.merge else download)(args.output, request)
+        if args.merge:
+            merge(args.output, request, args.previous)
+        else:
+            download(args.output, request)
     except Paused:
         return 0
     except ERRORS as exc:

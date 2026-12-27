@@ -19,13 +19,7 @@ int integer(const json& x,const char* key,int lo,int hi){
     return x.at(key).get<int>();
 }
 json facts(const json& company,const string& day){
-    std::map<string,const json*> records;
-    if(company.contains("earnings"))for(const auto& item:company.at("earnings")){
-        auto period=item.at("period").get<string>(),pub=item.at("pub").get<string>();
-        if(period>day||!visible(pub,day))continue;
-        auto& row=records[period];
-        if(!row||publication_key(row->at("pub"))<publication_key(pub))row=&item;
-    }
+    auto records=income_versions(company,day,false);
     auto rows=json::array();
     for(auto it=records.rbegin();it!=records.rend();++it){
         const auto& f=*it->second;
@@ -131,12 +125,7 @@ json industry_context(const Market& market,const string& code,const string& date
     const auto& c=stock(market,code);
     auto day=date.empty()?market.dates.back():date;
     require(std::binary_search(market.dates.begin(),market.dates.end(),day)&&market.member(c,day),"请选择该批次内有效的交易日");
-    const json* shares=nullptr;
-    for(const auto& s:c.at("shares")){
-        if(s.at("date")>day||!visible(s.at("pub").get<string>(),day))continue;
-        if(!shares||shares->at("date")<s.at("date")||
-          (shares->at("date")==s.at("date")&&publication_key(shares->at("pub"))<publication_key(s.at("pub"))))shares=&s;
-    }
+    const json* shares=effective_shares(c,day);
     auto modes=json::array();
     for(int mode=0;mode<3;mode++)modes.push_back({{"fields",industry_fields(code,mode)},{"drivers",drivers(code,mode)}});
     return {{"date",day},{"dates",market.dates},{"code",code},{"name",c.at("name")},{"release_id",market.version},

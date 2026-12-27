@@ -1,6 +1,7 @@
 #pragma once
 #include "platform.hpp"
 #include <nlohmann/json.hpp>
+#include <map>
 #include <string>
 #include <vector>
 namespace cs {
@@ -22,6 +23,9 @@ json percentiles(const json& history,const std::string& day);
 json financial_history(const json& company,const std::string& day);
 json financial_summary(const json& company,const std::string& day);
 bool visible(const std::string& pub, const std::string &date);
+const json* effective_shares(const json& company,const std::string& day);
+std::map<std::string,const json*> income_versions(const json& company,const std::string& day,bool include_filings);
+const json* dividend_review(const json& company,const std::string& day,const std::string& start);
 std::string publication_key(std::string pub);
 bool priced_quote(const json& quote);
 bool valid_date(const std::string& date);

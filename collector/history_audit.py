@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from .__main__ import digest
 from .history_events import DELIST_URL, delistings, suspension_url, suspensions
 from .history_prices import parse_prices
-from .universe import BOARD, CLOSE_API, LIST_API, _closes, _day
+from .universe import BOARD, CLOSE_API, DAILY_API, LIST_API, _closes, _day
 
 
 def _archive(folder, manifest):
@@ -66,7 +66,9 @@ def _current(sources, end):
             if not re.fullmatch(BOARD[board], code) or code in members:
                 raise ValueError("最新名录证券代码重复或板块错误")
             members[code] = listed
-    stamp, quotes = _closes(json.loads(sources[CLOSE_API].read_bytes()), date.fromisoformat(end))
+    feed = DAILY_API if DAILY_API in sources else CLOSE_API
+    stamp, quotes = _closes(json.loads(sources[feed].read_bytes()), date.fromisoformat(end),
+                            extended=feed == DAILY_API)
     if stamp.isoformat() != end or quotes.keys() != members.keys():
         raise ValueError("每日快照与两板名录原件不一致")
     return members, quotes

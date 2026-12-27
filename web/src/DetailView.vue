@@ -2,11 +2,13 @@
 import {ref,computed,watch} from 'vue'
 import {api,metrics,names,basisNames,params,display,dpsDisplay,num,errorText,type Detail,type Basis,type Key,type View} from './api'
 import FinancialHistory from './FinancialHistory.vue'
+import DisclosureHistory from './DisclosureHistory.vue'
 import Liquidity from './Liquidity.vue'
+import TradingDayPicker from './TradingDayPicker.vue'
 const props=defineProps<{code:string;initialDate:string;initialView:View;basis:Basis;initialMetric?:Key;release?:string;watched?:boolean;fromPortfolio:boolean;saving:boolean}>()
 const emit=defineEmits<{back:[];research:[date:string,stats?:boolean];valuation:[date:string];favorite:[];rules:[]}>()
 const date=ref(props.initialDate),view=ref(props.initialView),detail=ref<Detail>(),error=ref(''),busy=ref(false)
-const pages={summary:'估值概览',financials:'十年财务',liquidity:'偿债压力',forecast:'买入价与反向估值'} as const
+const pages={summary:'估值概览',financials:'十年财务',disclosures:'披露核验',liquidity:'偿债压力',forecast:'买入价与反向估值'} as const
 const page=ref<keyof typeof pages>('summary'),openedLiquidity=ref(false)
 function switchPage(next:keyof typeof pages){
   if(next==='forecast'){if(detail.value)emit('valuation',detail.value.date);return}
@@ -24,7 +26,7 @@ async function load(){
  }catch(e){if(id===revision)error.value=errorText(e)}
  finally{if(id===revision)busy.value=false}
 }
-watch([date,view],load,{immediate:true})
+watch([date,view,()=>props.release,()=>props.code],load,{immediate:true})
 const metric=ref<Key>(props.initialMetric??'pe'),basis=ref(props.basis),choices:Basis[]=['rolling','annual']
 const proof=computed(()=>detail.value?.evidence?.[basis.value]?.[metric.value])
 const seriesKey=ref<Key|'close'>(props.initialMetric??'pe')
@@ -60,7 +62,7 @@ function safeLink(value:string){return /^https?:\/\/\S+$/i.test(value)}
       <div class="inline">
         <button class="star" :aria-pressed="watched" :disabled="saving" @click="$emit('favorite')"><Ico name="star"/>{{watched?'移出自选':'加入自选'}}</button>
         <button v-if="watched" @click="$emit('rules')">设置提醒</button>
-        <select v-model="date" aria-label="个股交易日"><option v-for="d in [...(detail.dates||[detail.date])].reverse()" :key="d">{{d}}</option></select>
+        <TradingDayPicker v-model="date" label="个股交易日" :dates="detail.dates||[detail.date]" :disabled="busy"/>
         <select v-model="view" aria-label="个股估值视角"><option value="a">A 股视角</option><option value="whole">公司整体</option></select>
         <button @click="$emit('research',detail.date,true)">个股统计</button>
         <button class="primary" @click="$emit('research',detail.date)">发起研究<Ico name="arrow"/></button>
@@ -70,6 +72,7 @@ function safeLink(value:string){return /^https?:\/\/\S+$/i.test(value)}
       <button v-for="(title,key) in pages" :key="key" :aria-pressed="page===key" @click="switchPage(key)">{{title}}</button>
     </div>
     <FinancialHistory v-if="annual" v-show="page==='financials'" :data="annual" :date="detail.date" @forecast="switchPage('forecast')" @liquidity="switchPage('liquidity')"/>
+    <DisclosureHistory v-if="page==='disclosures'" :code="detail.code" :date="detail.date" :release="detail.release_id"/>
     <Liquidity v-if="annual&&openedLiquidity" v-show="page==='liquidity'" :key="code+detail.date" :code="code" :name="detail.name" :release="release" :date="detail.date" :data="annual"/>
     <template v-if="page==='summary'">
     <div class="split">
@@ -129,7 +132,7 @@ function safeLink(value:string){return /^https?:\/\/\S+$/i.test(value)}
       </details>
       <details class="panel stack"><summary>已实施分红 · {{detail.dividends.length}} 笔</summary>
         <small>只列已收录事件。没有记录时，仍需核实该期间是否分红。</small>
-        <div v-for="d in detail.dividends" :key="d.ex+d.source" class="proof">
+        <div v-for="(d,i) in detail.dividends" :key="d.ex+'-'+i" class="proof">
           <b>{{d.ex}} 除息</b>　<span>{{d.paid ? d.paid+(d.paid>detail.date?' 计划发放':' 发放') : '发放日待核实'}}</span>　<a v-if="safeLink(d.source)" :href="d.source" target="_blank" rel="noopener noreferrer">派息来源 ↗</a>
           <p>所属财年 {{d.year}}　<span v-if="d.cash_a!=null">A 股税前派现 {{num(d.cash_a)}} 元　</span><span v-if="d.per_ten!=null">每 10 股派 {{d.per_ten}} 元</span><span v-else-if="d.dps_a!=null">每股派 {{d.dps_a}} 元</span></p>
         </div>
@@ -139,8 +142,8 @@ function safeLink(value:string){return /^https?:\/\/\S+$/i.test(value)}
   </div>
 </template>
 <style scoped>
-.pages{max-width:680px;margin-top:0}
+.pages{max-width:740px;margin-top:0}
 .pages button{min-height:37px}
 .pages button:last-child{flex:1.55}
-@media(max-width:480px){.pages{display:grid;grid-template-columns:1fr 1fr}.pages button{padding:2px}}
+@media(max-width:580px){.pages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.pages button{padding:2px}.pages button:last-child{grid-column:span 2}}
 </style>

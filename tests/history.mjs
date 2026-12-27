@@ -28,6 +28,11 @@ const seed=JSON.stringify({universe:'sse_a',complete:true,roster_date:end,as_of:
      quotes:[...(code==='600001'?[{date:'2025-09-30',close:7}]:[]),{date:end,close:10}],
      filings:[],shares:[],dividends:[]}))})
 mkdirSync(initial)
+// Pin the last known open day of this synthetic market. The integration
+// test runs independently of today's Shanghai trading schedule.
+writeFileSync(resolve(home,'trading-calendar.json'),JSON.stringify({
+  source:'offline test exchange',start,end:'2034-12-31',dates:[start,'2025-10-29',end,day]
+}))
 writeFileSync(resolve(initial,'batch.json'),seed)
 writeFileSync(resolve(initial,'manifest.json'),JSON.stringify({complete:true,codes,
   files:[{path:'batch.json',sha256:createHash('sha256').update(seed).digest('hex')}]}))
@@ -80,6 +85,27 @@ async function waitFor(path,status){
 try{
   await launch(true)
   const first=await api(coverage)
+  const archive='/saved-screens'
+  assert.equal((await fetch(url+archive)).status,401)
+  assert.deepEqual(first.roster_gaps,[start,'2025-10-29'])
+  const metrics=Object.fromEntries(['pe','pb','yield','dps_yield','roe','roic','fcf','debt_ratio',
+    'cash_conversion_5y','interest_coverage'].map(k=>[k,{op:'≥',value:k==='pe'?5:''}]))
+  const filters={metrics,board:'main',industry:'',query:'600',only_favorites:true,favorites:['600000','600001','688000'],
+    status:3,sort:'code',direction:-1,finance_view:true,page_size:50}
+  const draft={name:'收盘时点 · 缺利润',date:end,release_id:first.release_id,basis:'rolling',view:'a',universe:'all',
+    codes:['600001','600000'],filters}
+  for(const invalid of [{codes:['600000']},{codes:['600000','600001']},{codes:['600001','600001']},
+    {filters:{...filters,status:9}},{date:'2099-01-01'},{release_id:''},{name:'   '},{name:'测'.repeat(61)}])
+    await api(archive,{...draft,...invalid},422)
+  const recorded=await api(archive,draft)
+  const item=archive+'/'+recorded.id
+  assert.equal(recorded.count,2)
+  assert.deepEqual((await api(archive)).screens,[recorded])
+  const empty=await api(archive,{...draft,name:'无命中',filters:{...filters,status:1},codes:[]})
+  assert.equal(empty.count,0)
+  const originalResult=await api(item)
+  assert.deepEqual(originalResult.filters,filters)
+  assert.deepEqual(originalResult.rows.map(r=>[r.code,r.close,r.pe]),[['600001',10,null],['600000',10,null]])
   const initialManifest=snapshot(first.release_id)
   assert.equal(initialManifest.layout,'market-parts-v1')
   assert.deepEqual(Object.keys(initialManifest.quotes),['2025-09','2025-10'])
@@ -108,6 +134,17 @@ try{
   assert.equal(latest.rows[1].missing,2)
   assert.equal(latest.rows[0].filings,1)
   assert.equal(latest.rows[0].unverified,1)
+  assert.equal(latest.rows[0].pending_dividends.length,1)
+  assert.deepEqual(await api(item),originalResult)
+  const audit='/securities/600000/disclosures'
+  assert.equal((await api(audit+'?date='+end+'&release_id='+recorded.release_id)).filings.length,0)
+  assert.equal((await api(audit)).filings.length,1)
+  await api(audit+'?date=2025-10-25',undefined,422)
+  // Recompute against the locked release after restart and a new publication.
+  assert.equal((await api(archive,draft)).count,2)
+  await api(archive,{...draft,release_id:latest.release_id},422)
+  const recomputed=await api(archive,{...draft,release_id:latest.release_id,codes:['600001']})
+  assert.equal(recomputed.count,1)
   const detail=await api('/securities/600000/history')
   assert.deepEqual(detail.history.map(q=>q.close),[8,9,10,11])
   assert.equal(detail.history[0].pe,80)
@@ -127,6 +164,7 @@ try{
   try{
     writeFileSync(oldMonth,'{}')
     await api(original,undefined,500)
+    assert.deepEqual(await api(item),originalResult)
     assert.equal((await api(coverage)).release_id,latest.release_id)
   }finally{writeFileSync(oldMonth,saved)}
   // A V1.0 release stored a full batch. Replaying it must yield the same
@@ -153,8 +191,13 @@ try{
   await stop()
   await launch(false)
   assert.equal((await api(coverage)).release_id,partial.release_id)
+  assert.deepEqual(await api(item),originalResult)
+  const removed=await fetch(url+item,{method:'DELETE',headers:{Cookie:cookie}})
+  assert.equal(removed.status,200)
+  await api(item,undefined,404)
+  assert.equal((await api(archive)).screens.length,3)
   assert.deepEqual((await api('/securities/600001/history')).history.map(q=>q.close),[7,8,9,10,11])
-  console.log('PASS: coverage, authenticated jobs, pause, restart, concurrent refresh, shard reuse, corruption, legacy replay, idempotence, failure and partial publication')
+  console.log('PASS: coverage, authenticated jobs, pause, restart, concurrent refresh, shard reuse, corruption, legacy replay, saved filters, disclosure audit, idempotence, failure and partial publication')
 }finally{
   if(existsSync(hold))unlinkSync(hold)
   await stop()

@@ -1,5 +1,6 @@
 #pragma once
 #include "storage/store.hpp"
+#include "app/calendar.hpp"
 #include <mutex>
 #include <thread>
 namespace cs {
@@ -11,7 +12,8 @@ class App {
     bool sync_watch() noexcept;
     Snapshot current;
     std::string source;
-    json job={{"status","idle"},{"message","等待刷新"}};
+    json updates;
+    bool automatic=false;
     std::jthread worker,timer;
     // A daily refresh owns the publication lock from reading its base to
     // commit. History downloads run independently and rebase under this lock.
@@ -21,18 +23,29 @@ class App {
     void recover_history();
     void backfill(std::string id);
     void collect(std::string id);
+    void recover_updates();
+    void reconcile_gaps();
+    void persist_updates();
+    void schedule();
+    json start_refresh(const std::string& now, const json& plan, json task);
+    json latest_locked(const std::string& now);
 public:
     Store store;
-    std::mutex research_mutex,notes_mutex,plans_mutex;
+    TradingCalendar calendar;
+    std::mutex research_mutex,notes_mutex,plans_mutex,screens_mutex;
     json state;
     std::string password;
     App();
     ~App();
     Snapshot market(std::string version={});
-    json refresh();
+    json refresh(const std::string& retry_id={});
     json latest();
+    json jobs(int page,int size);
+    json find_job(const std::string& id);
     json history_jobs(const json& change=nullptr);
     json portfolio(const std::string& section,const json& change=nullptr);
 };
+std::string refresh_now();
+std::string scope();
 int serve(App& app,int port);
 }

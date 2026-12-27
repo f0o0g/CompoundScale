@@ -12,12 +12,7 @@ json stats_context(const Market& market,const string& code,const string& day){
         if(company.at("code")!=code||!market.member(company,day))continue;
         auto price=valuation(company,day,false,false).at("close");
         json out={{"release_id",market.version},{"code",code},{"name",company.at("name")},{"date",day},{"price",price}};
-        const json* cap=nullptr;
-        for(const auto& row:company.at("shares")){
-            if(row.at("date")>day||!visible(row.at("pub"),day))continue;
-            if(!cap||row.at("date")>cap->at("date")||(row.at("date")==cap->at("date")&&
-                publication_key(row.at("pub"))>publication_key(cap->at("pub"))))cap=&row;
-        }
+        const json* cap=effective_shares(company,day);
         if(cap&&cap->at("total").is_number()&&cap->at("total")>0){
             out["shares"]=cap->at("total").get<double>()/1e8;
             out["shares_date"]=cap->at("date");

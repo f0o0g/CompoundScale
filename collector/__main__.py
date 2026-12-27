@@ -10,7 +10,9 @@ import re
 import sys
 import time
 from urllib.parse import urlencode
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from .refresh import ERRORS, Refresh
 
 SHANGHAI = timezone(timedelta(hours=8))
 PILOT = ("600900", "601600", "600519", "600887", "600031", "600104",
@@ -112,7 +114,9 @@ class Downloads:
                 ):
                     raise ValueError("数据源拒绝请求或结构变化")
                 break
-            except (OSError, ValueError):
+            except HTTPError:
+                raise
+            except OSError:
                 if attempt == 2:
                     raise
         dest.write_bytes(body)
@@ -182,7 +186,8 @@ def earnings_accounts(rows, code, end, previous):
             # A vendor may silently replace a value. Date that correction on
             # first observation, retaining the previously observed version.
             latest = max(d for p, d in history if p == period)
-            if pub != max(d for p, d in fresh if p == period) or dict(item, pub=latest) == history[period, latest]:
+            if (latest >= end or pub != max(d for p, d in fresh if p == period)
+                    or dict(item, pub=latest) == history[period, latest]):
                 continue
             pub = item["pub"] = end
         history[period, pub] = item
@@ -387,7 +392,7 @@ def index_snapshot(client, end, stocks):
         print("本批次未新增指数成分，保留已有快照", type(exc).__name__, file=sys.stderr)
 
 
-def collect(folder, codes, start, end, previous=None, pause=.5):
+def collect(folder, codes, start, end, previous=None, pause=.5, *, refresh=None):
     folder.mkdir(parents=True, exist_ok=True)
     if (folder / "manifest.json").exists():
         raise ValueError("该目录已有完成批次，请使用新的输出目录")
@@ -437,6 +442,8 @@ def collect(folder, codes, start, end, previous=None, pause=.5):
     batch = dict(source="腾讯不复权日线、东方财富公开财务数据与已核验原件", complete=True,
                  warning="试用数据 · 历史财报修订版本尚未全部核验，部分分红与 H 股时点报价缺失。" + annual_warning + earnings_warning,
                  as_of=max(s["quotes"][-1]["date"] for s in stocks), securities=stocks)
+    if refresh:
+        refresh.check_date(batch["as_of"])
     write_json(folder / "batch.json", batch)
     checksum = digest((folder / "batch.json").read_bytes())
     manifest = dict(batch_id=checksum[:20], from_date=start.isoformat(), to_date=end.isoformat(),
@@ -457,27 +464,40 @@ def main():
     parser.add_argument("--backfill-annual", action="store_true", help="重新核对全市场近十一年的年报")
     parser.add_argument("--start", type=date.fromisoformat)
     parser.add_argument("--end", type=date.fromisoformat)
+    parser.add_argument("--target-day", type=date.fromisoformat, help="要求来源返回的已收盘交易日")
+    parser.add_argument("--phase", choices=("close", "late", "manual"), default="manual")
     args = parser.parse_args()
     codes = list(dict.fromkeys(args.codes.split(","))) if args.codes is not None else list(PILOT)
     if len(codes) > 10 or not all(re.fullmatch(r"(600|601|603|605|688)[0-9]{3}", c) for c in codes):
         parser.error("预期 1 至 10 个以逗号分隔的沪市 A 股代码")
     now = datetime.now(SHANGHAI)
     limit = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
-    end = args.end or limit
+    end = args.end or args.target_day or limit
     start = args.start or end - timedelta(days=1826)
-    if end > limit or start > end:
-        parser.error("区间无效或当日尚未收盘")
+    refresh = Refresh(args.phase, args.target_day.isoformat() if args.target_day else "")
+    args.output.mkdir(parents=True, exist_ok=True)
+    if (args.output / "manifest.json").exists():
+        parser.error("已有完成批次，请使用新的输出目录")
+    result = args.output / "refresh-result.json"
     try:
+        if end > limit or start > end or (args.target_day and args.target_day != end):
+            raise ValueError("区间无效、与目标日不符或当日尚未收盘")
         if args.codes is None and args.universe == "sse_a":
             if args.start:
                 parser.error("--start 仅用于单独复核和试点。全市场从当日快照开始累积行情")
             from .bulk import collect_market
-            collect_market(args.output, end, args.previous, backfill=args.backfill_annual)
+            collect_market(args.output, end, args.previous, backfill=args.backfill_annual,
+                           refresh=refresh)
         else:
-            collect(args.output, codes, start, end, args.previous)
-    except (ValueError, KeyError, TypeError, OSError, IndexError, OverflowError) as exc:
-        print("采集失败，未发布：", exc, file=sys.stderr)
+            refresh.source("试点行情与财报")
+            collect(args.output, codes, start, end, args.previous, refresh=refresh)
+            refresh.source("试点行情与财报", "success", len(codes))
+    except ERRORS as exc:
+        failure = refresh.report(exc)
+        write_json(result, failure)
+        print("采集失败，未发布：", failure["message"], type(exc).__name__, file=sys.stderr)
         return 1
+    write_json(result, refresh.report())
     return 0
 
 

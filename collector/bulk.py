@@ -7,7 +7,9 @@ from urllib.parse import urlencode
 from .__main__ import (ANNUAL, BASE, TABLES, PILOT, Downloads, accounts, annual_accounts,
                        capital, day, digest, earnings_accounts, index_snapshot, reports,
                        verified, write_json)
-from .universe import CLOSE_API, LIST_PAGE, snapshot
+from .universe import CLOSE_API, DAILY_API, LIST_PAGE, snapshot
+from .refresh import InvalidSource, changes
+from .provenance import inherit_originals, original_files, protect_verified
 
 RANGE = '(SECURITY_CODE>="600000")(SECURITY_CODE<"689000")'
 INCOME, BALANCE, FLOW = "FINANCE_GINCOME", "FINANCE_GBALANCE", "FINANCE_GCASHFLOW"
@@ -16,7 +18,11 @@ CAPITAL, BONUS = "EH_EQUITY", "BONUS"
 
 def progress(client, message):
     print(message, flush=True)
-    write_json(client.folder / "status.json", {"progress": message})
+    state = {"progress": message}
+    refresh = getattr(client, "refresh", None)
+    if refresh:
+        state.update(sources=list(refresh.sources.values()), actual_date=refresh.actual_date)
+    write_json(client.folder / "status.json", state)
 
 
 def fetch_table(client, key, start_year, until_year=None, *, annual=False, sector="G", codes=None):
@@ -37,10 +43,13 @@ def fetch_table(client, key, start_year, until_year=None, *, annual=False, secto
         where += f"({stamp}<'{until_year}-01-01')"
     if annual:
         where += '(REPORT_TYPE="年报")'
-    desc = {CAPITAL: "股本", BONUS: "除息事件", INCOME: "利润表", BALANCE: "资产负债表", FLOW: "现金流量表"}[key]
-    desc = {"G": "", "B": "银行", "S": "证券", "I": "保险"}[sector] + desc
+    name = {CAPITAL: "股本", BONUS: "派息记录", INCOME: "利润表", BALANCE: "资产负债表", FLOW: "现金流量表"}[key]
+    desc = {"G": "", "B": "银行", "S": "证券", "I": "保险"}[sector] + name
     if annual:
         desc += " · 年报"
+    refresh = getattr(client, "refresh", None)
+    if refresh:
+        refresh.source(name, message=desc)
     params = dict(reportName=report, columns=",".join(dict.fromkeys(columns)),
                   filter=where, pageSize=5000 if key == CAPITAL else 500,
                   sortColumns=f"SECURITY_CODE,{stamp},NOTICE_DATE", sortTypes="1,-1,-1")
@@ -63,7 +72,7 @@ def fetch_table(client, key, start_year, until_year=None, *, annual=False, secto
             if not 1 <= pages <= 500 or count <= 0:
                 raise ValueError(f"{desc} 分页异常")
         if pages != result["pages"] or count != result["count"]:
-            raise ValueError(f"{desc} 采集时记录数变化，请重新采集")
+            raise InvalidSource(f"{desc} 第 {page} 页记录总数变化，请重新采集")
         if page == 1 or page % 5 == 0 or page == pages:
             progress(client, f"{desc} {page}/{pages} 页")
         for row in result["data"]:
@@ -72,7 +81,7 @@ def fetch_table(client, key, start_year, until_year=None, *, annual=False, secto
                 raise ValueError(f"{desc} 证券序号异常或分页重叠")
             last = code
             if not expected.issubset(row):
-                raise ValueError(f"{desc} 缺少必要字段")
+                raise InvalidSource(f"{desc} 第 {page} 页缺少必要字段")
             identity = (code, row[stamp], row["NOTICE_DATE"], row.get("REPORT_DATE"))
             if identity in identities:
                 raise ValueError(f"{desc} 同一证券记录重复，请重新采集")
@@ -81,7 +90,9 @@ def fetch_table(client, key, start_year, until_year=None, *, annual=False, secto
             seen += 1
         if page == pages:
             if seen != count:
-                raise ValueError(f"{desc} 分页记录数不匹配")
+                raise InvalidSource(f"{desc} 分页记录数不匹配")
+            if refresh:
+                refresh.source(name, "success", len(rows), desc)
             return rows
     raise ValueError(f"{desc} 分页超出限制")
 
@@ -130,6 +141,7 @@ def previous_batch(path):
 
 def merge_versions(before, fresh, by, asof):
     """Keep previously observed disclosures. Never backdate silent replacements."""
+    fresh = protect_verified(before, fresh, by)
     history = {(row[by], row["pub"]): row for row in before}
     latest_fresh = {}
     for item in fresh:
@@ -158,7 +170,7 @@ def distributions(code, rows, checked, before, since, asof, *, fill_only=False):
     for event in before:
         key = event["id"]
         # Migrate V1.0 vendor IDs without changing independently verified IDs.
-        if len(key) == 28 and key.startswith(code + "-") and key[17] == "-":
+        if not event.get("verified") and len(key) == 28 and key.startswith(code + "-") and key[17] == "-":
             event = dict(event, id=identity(day(key[7:17])))
         prior.append(event)
     previous_ids = {r["id"] for r in prior}
@@ -188,8 +200,10 @@ def distributions(code, rows, checked, before, since, asof, *, fill_only=False):
         if (key, pub) in raw and raw[key, pub] != item:
             raise ValueError(f"{code} 派息事件冲突")
         raw[key, pub] = item
-    prior = [event for event in prior if event["id"] not in verified_ids and
-             not (event["ex"] >= since and (event["ex"], event["year"], event.get("per_ten")) in known)]
+    protected = {e["id"] for e in prior if e.get("verified")}
+    prior = [event for event in prior if event["id"] in protected or (
+             event["id"] not in verified_ids and
+             not (event["ex"] >= since and (event["ex"], event["year"], event.get("per_ten")) in known))]
     if any(key in verified_ids for key, _ in raw):
         raise ValueError(f"{code} 同一报告期的已核实派息与更新记录冲突")
     if fill_only:
@@ -232,7 +246,7 @@ def assemble(stocks, asof, previous, tables, pilot_bonus):
         if (prev.get("delisted") and prev["delisted"] != prev.get("absence_observed")) or (
                 prev.get("listed") and prev["listed"] != s["listed"]):
             raise ValueError(f"{code} 重新上市需核对证券身份")
-        for key in ("quote_source", "history_error", "index_ranges"):
+        for key in ("quote_source", "history_error", "index_ranges", "dividend_reviews"):
             if key in prev:
                 s.setdefault(key, prev[key])
         quotes = {q["date"]: q for q in prev.get("quotes", [])}
@@ -295,7 +309,7 @@ def market_evidence(previous, stocks, asof):
             rosters[prior] = dict(source=LIST_PAGE, members=members)
     current = {s["code"]: s["listed"] for s in stocks}
     if asof in rosters and rosters[asof]["members"] != current:
-        raise ValueError("同日证券身份与已核实名录不符")
+        raise InvalidSource("同日证券身份与已核实名录不符")
     rosters.setdefault(asof, dict(source=LIST_PAGE, members=current))
     calendar = dict(previous.get("calendar", {}))
     dates = set(calendar.get("dates", []))
@@ -304,54 +318,123 @@ def market_evidence(previous, stocks, asof):
         sessions.add(previous["as_of"])
     if not sessions.issubset(dates):
         source = calendar.get("source", "")
-        if CLOSE_API not in source:
-            calendar["source"] = (source + " · " if source else "") + CLOSE_API
+        api = DAILY_API if stocks and stocks[0]["quotes"][-1].get("source") == DAILY_API else CLOSE_API
+        if api not in source:
+            calendar["source"] = (source + " · " if source else "") + api
     calendar["dates"] = sorted(dates | sessions)
     return rosters, calendar
 
 
-def collect_market(folder, end, previous=None, pause=.5, backfill=False):
+def add_schedule(folder, prior, asof, calendar):
+    """The scheduler knows the sessions missed during downtime, not their quotes."""
+    path = folder / "schedule.json"
+    if not path.is_file():
+        return
+    schedule = json.loads(path.read_bytes())
+    gaps = schedule["gaps"]
+    if not isinstance(gaps, list):
+        raise ValueError("补查交易日列表格式错误")
+    if not gaps:
+        return
+    source, start = schedule["source"], prior["as_of"]
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("缺少交易日历出处")
+    for session in gaps:
+        dt = date.fromisoformat(session)
+        if dt.isoformat() != session or dt.isoweekday() > 5 or not start < session < asof:
+            raise ValueError("补查交易日超出本次更新区间")
+    calendar["dates"] = sorted(set(calendar["dates"]).union(gaps))
+    if source not in calendar["source"]:
+        calendar["source"] += " · " + source
+
+
+def collect_market(folder, end, previous=None, pause=.5, backfill=False, *, refresh=None):
     folder.mkdir(parents=True, exist_ok=True)
     if (folder / "manifest.json").exists():
         raise ValueError("该目录已有完成批次，请使用新的输出目录")
     prior = previous_batch(previous)
     client = Downloads(folder, pause)
+    client.refresh = refresh
+    stamp = folder / "trading-day.txt"
+    if refresh and refresh.target_day and (refresh.target_day < prior.get("as_of", "")
+            or stamp.exists() and stamp.read_text() != refresh.target_day):
+        raise ValueError("目标交易日倒退或不能跨交易日复用未完成批次")
+    if refresh:
+        refresh.source("上交所名录与收盘")
     progress(client, "正在核对上交所主板、科创板和收盘行情")
-    asof, stocks = snapshot(client, end, previous)
+    reuse = bool(refresh and refresh.target_day == prior.get("as_of") and prior.get("universe") == "sse_a")
+    asof, stocks = snapshot(client, end, previous, refresh=refresh, reuse=reuse)
+    if refresh:
+        refresh.check_date(asof)
     count = len(stocks)
     star = sum(s["code"].startswith("688") for s in stocks)
     if count <= 2000 or star < 500 or count - star < 1500:
-        raise ValueError("两板股票范围不完整")
+        raise InvalidSource("两板股票范围不完整")
     if asof < prior.get("as_of", ""):
         raise ValueError("收盘日早于前次批次")
-    stamp = folder / "trading-day.txt"
     if stamp.exists() and stamp.read_text() != asof:
         raise ValueError("不能跨交易日复用未完成批次，请改用新目录")
     stamp.write_text(asof)
     write_json(client.checkpoint, client.index)
+    if refresh:
+        refresh.counts = dict(priced=0, suspended=0, untraded=0, missing=0)
+        for stock in stocks:
+            quote = stock["quotes"][-1]
+            state = "priced" if quote.get("close") is not None else quote.get("status", "missing")
+            refresh.counts[state] += 1
+        if refresh.sources["上交所名录与收盘"]["status"] == "running":
+            refresh.source("上交所名录与收盘", "success", count)
+        refresh.source("东方财富财务与公司行为")
     tables = fetch_inputs(client, asof, backfill=backfill or prior.get("universe") != "sse_a")
     active = {s["code"] for s in stocks}
-    for key in (INCOME, BALANCE, CAPITAL, FLOW):
-        if len(active.intersection(tables[key])) < count * .85:
-            raise ValueError(f"{key} 财务数据大面积缺失，拒绝发布")
+    for key, name in ((INCOME, "利润表"), (BALANCE, "资产负债表"), (CAPITAL, "股本"),
+                      (FLOW, "现金流量表"), (BONUS, "派息记录")):
+        covered = len(active.intersection(tables[key]))
+        if key != BONUS and covered < count * .85:
+            if refresh:
+                refresh.source(name, "failed", covered, "覆盖不足 85%")
+            raise InvalidSource(f"{name} 覆盖不足 85%，拒绝发布")
+        if refresh:
+            refresh.source(name, "success", covered)
+    if refresh:
+        refresh.source("东方财富财务与公司行为", "success")
+        refresh.source("原件与披露版本核对")
     progress(client, "核验派息原件和公告版本")
     pilots = [c for c in PILOT if c in active]
     bonus = reports(client, BONUS, pilots, date.fromisoformat(asof)) if pilots else {}
     rosters, calendar = market_evidence(prior, stocks, asof)
+    add_schedule(folder, prior, asof, calendar)
     history = assemble(stocks, asof, prior, tables, bonus)
+    originals = prior.get("evidence_files", {})
+    inherit_originals(previous, folder, originals)
+    if refresh:
+        refresh.changes, affected = changes(prior, stocks)
+        write_json(folder / "disclosure-changes.json", dict(summary=refresh.changes, codes=affected))
+        refresh.source("原件与披露版本核对", "success", len(affected), "披露变动证券")
+        refresh.source("上证综指成分")
     del tables, prior
     progress(client, "核对指数成分，生成发布清单")
-    index_snapshot(client, end, stocks)
+    index_snapshot(client, date.fromisoformat(asof), [s for s in stocks if s["code"] in active])
+    if refresh:
+        covered = sum(asof in s.get("index_days", {}) for s in stocks if s["code"] in active)
+        refresh.source("上证综指成分", "success" if covered == count else "partial", covered,
+                       "" if covered == count else "成分表未到齐，保留可核实范围")
     batch = dict(source="上交所证券名录与收盘行情、东方财富公开财报及已核验原件",
                  universe="sse_a", complete=True, roster_date=asof, roster_count=count,
                  roster_history=history, rosters=rosters, calendar=calendar, as_of=asof, securities=stocks,
                  warning="总额股息率限已核实派现金额的公司。每股口径按已实施税前派息计算，未复权。历史修订、部分金融企业报表及 H 股同步报价仍有缺口。")
+    if originals:
+        batch["evidence_files"] = originals
     write_json(folder / "batch.json", batch)
     checksum = digest((folder / "batch.json").read_bytes())
-    files = [dict(path="batch.json", sha256=checksum), *client.index.values()]
+    files = [dict(path="batch.json", sha256=checksum), *client.index.values(), *original_files(originals)]
+    if refresh:
+        files.append(dict(path="disclosure-changes.json", sha256=digest((folder / "disclosure-changes.json").read_bytes())))
+    if (folder / "schedule.json").is_file():
+        files.append(dict(path="schedule.json", sha256=digest((folder / "schedule.json").read_bytes())))
     manifest = dict(batch_id=checksum[:20], from_date=min(s.get("coverage_from", asof) for s in stocks),
                     to_date=asof, codes=[s["code"] for s in stocks], complete=True, files=files,
-                    units=dict(amount="CNY", shares="shares", price="CNY/share"))
+                    units=dict(amount="CNY", shares="shares", price="CNY/share", volume="shares"))
     write_json(folder / "manifest.json", manifest)
     progress(client, f"{asof} 沪市 A 股 {count} 家，等待 C++ 校验")
     return batch

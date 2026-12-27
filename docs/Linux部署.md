@@ -90,7 +90,7 @@ sudo cat /var/lib/compoundscale/private/owner.key
 
 配置采用本机 Unix 套接字及同名数据库角色，需数据库允许本机认证。首次连接会在本库创建 `cs` 模式、发布快照表、当前版本指针、用户状态表和可查询的行情、财报、分红、股本视图。原始批次文件与私人上传件仍留在 `/var/lib/compoundscale`。若不需要数据库，移除配置文件中的 `CS_DATABASE_URL` 后使用本地文件模式。两种模式不会自动相互迁移。
 
-升级到 V1.0 前先备份数据库和完整数据目录，部署源码时保留 `db/migrations/`。数据库模式启动时依次运行 `001_snapshot.sql` 和 `002_portfolio.sql`，后者创建 `cs.portfolio` 表，分别保存自选与提醒、持仓账本。文件模式下这两份记录位于 `/var/lib/compoundscale/private/portfolio-watch.json` 和 `portfolio-ledger.json`。
+升级前先备份数据库和完整数据目录，部署源码时保留 `db/migrations/`。数据库模式启动时依次运行 `001_snapshot.sql`、`002_portfolio.sql` 和 `003_saved_screens.sql`。后两项分别创建组合与历史选股表。文件模式下请备份 `private/portfolio-watch.json`、`private/portfolio-ledger.json`、`private/screens/` 及所有被引用的 `releases/` 和分片。两种模式都要保留批次原件、`refresh-jobs.json` 和自定义交易日历。
 
 ## 全市场采集
 
@@ -98,7 +98,7 @@ sudo cat /var/lib/compoundscale/private/owner.key
 
 检查云机能否出站访问上交所股票名单、收盘服务（`yunhq.sse.com.cn:32042`）、东方财富和中证指数文件。保留原始批次与发布快照所需空间。2026-12-25 本地首次全量核验目录约 102 MiB，另有数据库或本地快照占用。后续批次大小会随累积历史变化，应监控磁盘和数据库增长。
 
-默认按北京时间周一至周五 18:30 和次日 02:00 检查，停服期间不会采集。任务输出位于 `/var/lib/compoundscale/batches/<任务编号>/`，可用 `journalctl -u compoundscale.service -f` 查看进度。命令行重试、年报重查与历史覆盖限制详见 [V1.0 使用说明](V1.0.md)。
+默认按北京时间交易日 18:30 和次日 02:00 检查，重启时核对漏跑并补查。请勿另设重复的定时采集进程。内置日历覆盖 2025 至 2027 年，超出范围需[补充有来源的交易日历](V1.2.md)。任务输出位于 `/var/lib/compoundscale/batches/<任务编号>/`，可用 `journalctl -u compoundscale.service -f` 查看进度。另见 [V1.3 原件与选股备份](V1.3.md)。
 
 ## 访问与验收
 
