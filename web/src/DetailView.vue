@@ -4,7 +4,7 @@ import {api,metrics,names,basisNames,params,display,dpsDisplay,num,errorText,typ
 import FinancialHistory from './FinancialHistory.vue'
 import Liquidity from './Liquidity.vue'
 const props=defineProps<{code:string;initialDate:string;initialView:View;basis:Basis;initialMetric?:Key;release?:string;watched?:boolean;fromPortfolio:boolean;saving:boolean}>()
-const emit=defineEmits<{back:[];research:[date:string];valuation:[date:string];favorite:[];rules:[]}>()
+const emit=defineEmits<{back:[];research:[date:string,stats?:boolean];valuation:[date:string];favorite:[];rules:[]}>()
 const date=ref(props.initialDate),view=ref(props.initialView),detail=ref<Detail>(),error=ref(''),busy=ref(false)
 const pages={summary:'估值概览',financials:'十年财务',liquidity:'偿债压力',forecast:'买入价与反向估值'} as const
 const page=ref<keyof typeof pages>('summary'),openedLiquidity=ref(false)
@@ -62,6 +62,7 @@ function safeLink(value:string){return /^https?:\/\/\S+$/i.test(value)}
         <button v-if="watched" @click="$emit('rules')">设置提醒</button>
         <select v-model="date" aria-label="个股交易日"><option v-for="d in [...(detail.dates||[detail.date])].reverse()" :key="d">{{d}}</option></select>
         <select v-model="view" aria-label="个股估值视角"><option value="a">A 股视角</option><option value="whole">公司整体</option></select>
+        <button @click="$emit('research',detail.date,true)">个股统计</button>
         <button class="primary" @click="$emit('research',detail.date)">发起研究<Ico name="arrow"/></button>
       </div>
     </div>

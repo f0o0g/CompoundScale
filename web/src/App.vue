@@ -28,7 +28,7 @@ const managing=ref(false),unsaved=ref(false)
 function leaveEditor(){return !unsaved.value||window.confirm('笔记有未保存的修改。确定放弃并离开吗？')}
 const session=ref<Session>(),tab=ref('screen'),username=ref('owner'),password=ref(''),authError=ref(''),checking=ref(true),signing=ref(false)
 const data=ref<Screen>(),date=ref(''),basis=ref<Basis>('rolling'),view=ref<View>('a'),universe=ref('all'),code=ref('')
-const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false),research=ref({code:'',date:'',seq:0})
+const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false),research=ref({code:'',date:'',seq:0,stats:false})
 const revision=ref(0)
 const openedResearch=ref(false)
 const openedCoverage=ref(false)
@@ -44,7 +44,7 @@ function clear(){
   window.clearTimeout(poll)
   session.value=undefined;code.value='';tab.value='screen';date.value='';basis.value='rolling';view.value='a';universe.value='all'
   error.value='';password.value='';data.value=undefined;job.value={status:'idle'};refreshing.value=false
-  research.value={code:'',date:'',seq:0}
+  research.value={code:'',date:'',seq:0,stats:false}
 }
 function expired(){clear();authError.value='登录已过期，请重新登录。'}
 async function auth(login=false){
@@ -121,7 +121,7 @@ async function go(next:string,admin=false,day=''){
   else window.scrollTo(0,0)
   tab.value=next
 }
-function startResearch(d:string){research.value={code:code.value,date:d,seq:research.value.seq+1};void go('book')}
+function startResearch(d:string,stats=false){research.value={code:code.value,date:d,seq:research.value.seq+1,stats};void go('book')}
 function valuePrediction(anchor:IndustryAnchor){
   if(center.value){
     if(!center.value.selectCompany(anchor.code,anchor.date,anchor.release,undefined,anchor))return
@@ -192,7 +192,8 @@ onUnmounted(()=>{window.removeEventListener('expired',expired);window.clearTimeo
       </div>
       <Notes v-if="tab==='notes'" :owner="session.can_manage_notes" @manage="go('gear',true)"/>
       <Notes v-if="managing" admin @back="go('gear')" @dirty="unsaved=$event" @read="go('notes')"/>
-      <Settings v-else-if="tab==='gear'" :job="job" :session="session" :data="data" :busy="refreshing" @refresh="checkJob(true)" @manage="go('gear',true)"/>
+      <Settings v-else-if="tab==='gear'" :job="job" :session="session" :data="data" :busy="refreshing"
+        @refresh="checkJob(true)" @manage="go('gear',true)" @deepseek="session.deepseek_enabled=$event"/>
       <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing"
         :full="data?.universe_kind==='sse_a'" :release="data?.release_id||''" @published="revision++;load()"/>
     </main>

@@ -8,6 +8,9 @@ from unittest.mock import patch
 
 from collector import history
 from collector.__main__ import write_json
+from collector.history_audit import _benchmark, _verify_quotes
+from collector.history_events import (DELIST_QUERY, SUSPENSION_QUERY, apply_suspensions,
+                                      delistings, suspension_url, suspensions)
 from collector.history_prices import parse_prices, PriceArchive
 
 
@@ -16,7 +19,92 @@ def prices(code="600010"):
                 kline=[[20251029, 8, 450], [20251030, 12, 0], [20251031, 10, 150]])
 
 
+def exchange_page(query, *rows):
+    return dict(sqlId=query, pageHelp=dict(pageNo=1, pageCount=1, total=len(rows), data=rows))
+
+
 class History(unittest.TestCase):
+    def test_candidate_audit_detects_missing_price_and_unconfirmed_halt(self):
+        doc = dict(code="000001", begin=0, end=3, total=3,
+                   kline=[[20251029, 100], [20251030, 101], [20251031, 102]])
+        days = _benchmark(doc, "2025-10-29", "2025-10-31")
+        raw = parse_prices(prices(), "600010")
+        stock = dict(code="600010", listed=days[0], quotes=list(raw.values()))
+        self.assertEqual(_verify_quotes(stock, raw, days, set(), days[0])["priced"], 2)
+        stock["quotes"][1] = dict(date=days[1], close=None, status="suspended")
+        with self.assertRaisesRegex(ValueError, "日线原件"):
+            _verify_quotes(stock, raw, days, set(), days[0])
+        self.assertEqual(_verify_quotes(stock, raw, days, {days[1]}, days[0])["suspended"], 1)
+        stock["quotes"].pop(1)
+        with self.assertRaisesRegex(ValueError, "交易日缺漏"):
+            _verify_quotes(stock, raw, days, {days[1]}, days[0])
+        doc["kline"].pop(1)
+        with self.assertRaisesRegex(ValueError, "原件不完整"):
+            _benchmark(doc, days[0], days[-1])
+
+    def test_retired_issuer_and_b_share_are_distinct(self):
+        row = dict(A_STOCK_CODE="600010", STOCK_TYPE="1", STATE_CODE="3",
+                   LIST_DATE="20100329", DELIST_DATE="20251030", COMPANY_ABBR="测试")
+        doc = exchange_page(DELIST_QUERY, row, dict(row, STOCK_TYPE="2"))
+        stocks = delistings(doc, "2025-01-01", "2025-12-31")
+        self.assertEqual(list(stocks), ["600010"])
+        self.assertEqual(stocks["600010"]["delisted"], "2025-10-30")
+        self.assertFalse(delistings(doc, "2025-10-30", "2025-12-31"))
+        self.assertFalse(delistings(doc, "2025-01-01", "2025-10-29"))
+        with self.assertRaisesRegex(ValueError, "身份冲突"):
+            delistings(exchange_page(DELIST_QUERY, row, row), "2025-01-01", "2025-12-31")
+        doc["pageHelp"]["pageCount"] = 2
+        with self.assertRaisesRegex(ValueError, "分页不完整"):
+            delistings(doc, "2025-01-01", "2025-12-31")
+
+    def test_halt_dates_exclude_partial_sessions_and_non_trading_days(self):
+        row = dict(productCode="600010", controlType="TR", type="LXTP", stopTime="",
+                   startStopDate="20241230", endStopDate="20250103")
+        sessions = ["2024-12-31", "2025-01-02", "2025-01-03", "2025-01-06"]
+        temporary = dict(row, type="LSTP", stopTime="PM", startStopDate="20250106", endStopDate="20250106")
+        doc = exchange_page(SUSPENSION_QUERY, row, temporary, dict(row, productCode="113056"))
+        self.assertEqual(suspensions(doc, 2025, sessions), {"600010": {"2025-01-02", "2025-01-03"}})
+        query = exchange_page(SUSPENSION_QUERY, dict(temporary, stopTime="WH"))
+        self.assertEqual(suspensions(query, 2025, sessions), {"600010": {"2025-01-06"}})
+        open_notice = exchange_page(SUSPENSION_QUERY, dict(row, endStopDate=""))
+        self.assertEqual(suspensions(open_notice, 2025, sessions)["600010"], set(sessions[1:]))
+        with self.assertRaisesRegex(ValueError, "冲突"):
+            apply_suspensions({"2025-01-02": {"close": 1}}, {"2025-01-02": "sse"},
+                              "2025-01-01", "2025-01-06")
+
+    def test_exchange_confirmed_halt_reused_when_resuming(self):
+        request = dict(start="2025-10-29", end="2025-10-31", as_of="2025-10-31",
+                       tasks={"600010": "2020-01-01"})
+        benchmark = prices("000001")
+        benchmark["kline"][1][2] = 10
+        daily = prices()
+        daily["kline"].pop(1)
+        daily.update(end=2, total=2)
+        halt = dict(productCode="600010", controlType="TR", type="LSTP", stopTime="WH",
+                    startStopDate="20251030", endStopDate="20251030")
+        page = exchange_page(SUSPENSION_QUERY, halt)
+        with TemporaryDirectory() as tmp, patch("collector.history_prices.urlopen") as fetch, \
+                patch("collector.universe.urlopen") as events, patch("collector.universe.time.sleep"), \
+                patch("collector.history._tables", return_value=({}, [])):
+            folder = Path(tmp)
+            fetch.side_effect = lambda req, **kw: io.BytesIO(json.dumps(
+                benchmark if "/000001?" in req.full_url else daily).encode())
+            events.return_value = io.BytesIO(json.dumps(page).encode())
+            history.download(folder, request)
+            history.download(folder, request)
+            events.assert_called_once()
+            self.assertEqual(fetch.call_count, 2)
+            entry = json.loads((folder / "group-0.json").read_bytes())["entries"]["600010"]
+            self.assertEqual(entry["quotes"][1], dict(date="2025-10-30", close=None,
+                                                     status="suspended", source=suspension_url(2025)))
+
+    def test_unexplained_gaps_respect_identity_and_end_of_listing(self):
+        stock = dict(code="600010", listed="2025-10-28", delisted="2025-10-31",
+                     quotes=[dict(date="2025-10-28", close=None, status="suspended")])
+        rosters = {"2025-10-30": dict(members={"600011": "2020-01-01"})}
+        sessions = [f"2025-10-{d}" for d in range(27, 32)]
+        self.assertEqual(history._remaining_gaps(stock, sessions, rosters), ["2025-10-29"])
+
     def test_progress_update_retries_windows_file_contention(self):
         with TemporaryDirectory() as tmp, patch("collector.__main__.time.sleep") as wait:
             target = Path(tmp) / "history-status.json"

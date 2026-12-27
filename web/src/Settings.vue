@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {onMounted,ref,reactive} from 'vue'
 import {api,errorText,num,timestamp,type Session,type Screen,type Budget,type Job} from './api'
+import Integrations from './Integrations.vue'
 defineProps<{session:Session;job:Job;data?:Screen;busy:boolean}>()
-defineEmits<{refresh:[];manage:[]}>()
+defineEmits<{refresh:[];manage:[];deepseek:[configured:boolean]}>()
 const statuses:Record<string,string>={idle:'暂无任务',running:'采集中',failed:'更新失败',success:'已完成'}
 const budget=ref<Budget>(),limit=ref<number|string>(''),message=ref(''),saving=ref(false)
 const amounts=reactive<Record<string,number|string>>({})
@@ -24,6 +25,7 @@ onMounted(()=>update())
     <div><h1>设置与任务</h1><p class="muted">个人账号 · {{session.username}}</p></div>
     <button v-if="session.can_manage_notes" @click="$emit('manage')"><Ico name="notes"/>笔记管理<Ico name="next"/></button>
   </div>
+  <Integrations v-if="session.username==='owner'" @deepseek="$emit('deepseek',$event)"/>
   <div class="split">
     <section class="panel stack">
       <div class="edge"><h2>行情采集</h2><span class="tag">{{statuses[job.status]||job.status}}</span></div>

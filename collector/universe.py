@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 LIST_PAGE = "https://www.sse.com.cn/assortment/stock/list/share/"
 LIST_API = "https://query.sse.com.cn/sseQuery/commonQuery.do?"
+EVENT_API = "https://query.sse.com.cn/sseQuery/commonSoaQuery.do?"
 CLOSE_API = ("https://yunhq.sse.com.cn:32042/v1/sh1/list/exchange/equity"
              "?select=code,name,close,volume,tradephase&begin=0&end=10000")
 BOARD = {"1": r"60[0-9]{4}", "8": r"688[0-9]{3}"}
@@ -49,12 +50,12 @@ def _reuse_roster(client, previous, url, key, dest):
 
 
 def _fetch(client, url, previous=None):
-    # Roster checkpoints are valid only on their retrieval day and must
-    # match the freshly fetched closing feed exactly. Always refetch prices.
+    # Roster and optional event checkpoints are valid only on their retrieval
+    # day. Never reuse prices even if requested by a caller.
     key = hashlib.sha256(url.encode()).hexdigest()
     path = client.folder / ("sse-" + key[:20] + ".json")
     cached = client.index.get(key, {})
-    if (url.startswith(LIST_API) and cached.get("url") == url and path.is_file()
+    if (url.startswith((LIST_API, EVENT_API)) and cached.get("url") == url and path.is_file()
             and cached.get("path") == path.name
             and cached.get("fetched_at", "")[:10] == datetime.now(SHANGHAI).date().isoformat()):
         raw = path.read_bytes()

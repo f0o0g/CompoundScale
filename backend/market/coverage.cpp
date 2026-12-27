@@ -15,16 +15,15 @@ string text(const json& item,const char* key){
 void disclosures(json& row,const json& company,const string& end){
     for(const auto table:{"filings","shares"}){
         bool filings=string(table)=="filings";
-        string earliest;
-        size_t count=0;
+        std::set<string> dates;
         for(const auto& r:company.at(table)){
             const auto& date=r.at(filings?"period":"date").get_ref<const string&>();
             if(date>end||!visible(r.at("pub"),end))continue;
-            if(earliest.empty()||date<earliest)earliest=date;
-            ++count;
+            dates.insert(date);
         }
-        row[table]=count;
-        row[filings?"first_filing":"first_share"]=earliest;
+        // Count each reporting period once, including after a restatement.
+        row[table]=dates.size();
+        row[filings?"first_filing":"first_share"]=dates.empty()?"":*dates.begin();
     }
     std::map<string,const json*> latest;
     for(const auto& r:company.at("dividends")){

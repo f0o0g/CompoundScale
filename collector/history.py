@@ -1,5 +1,6 @@
 """Download public history into a job directory, then merge offline with the current release."""
 import argparse
+from collections import defaultdict
 from datetime import date
 import json
 from pathlib import Path
@@ -9,6 +10,8 @@ import sys
 from .__main__ import ANNUAL, Downloads, accounts, annual_accounts, digest, earnings_accounts, write_json
 from .bulk import BALANCE, BONUS, CAPITAL, FLOW, INCOME, distributions, fetch_table, share_records
 from .history_prices import PriceArchive
+from .history_events import apply_suspensions, suspension_url, suspensions
+from .universe import _fetch
 
 ERRORS = (KeyError, IndexError, TypeError, OSError, ValueError, OverflowError)
 
@@ -72,7 +75,9 @@ def download(folder, request):
         return
     archive = PriceArchive(folder, request["as_of"])
     client = HistoryInputs(folder, .5)
-    first = max(1990, date.fromisoformat(start).year - 2)
+    # The latest usable quarter may itself be a year old when the provider
+    # only publishes a revised version. Retrieve its prior-year comparison.
+    first = max(1990, date.fromisoformat(start).year - 3)
     codes = sorted(tasks)
     files, groups = [], []
     done = failed = 0
@@ -88,6 +93,31 @@ def download(folder, request):
         # Do not fabricate dates when the independent benchmark is unavailable.
         pass
 
+    # Fetch only the years in which the independent calendar exposes a gap,
+    # at most once per year and job. A provider outage is not proof of a halt.
+    by_year = defaultdict(list)
+    for day in calendar["dates"] if calendar else ():
+        by_year[int(day[:4])].append(day)
+    events = defaultdict(dict)
+    observed = set()
+
+    def check_halts(code, quotes):
+        since = max(start, tasks[code])
+        for year, sessions in by_year.items():
+            if year in observed or not any(d >= since and d not in quotes for d in sessions):
+                continue
+            if paused():
+                raise Paused()
+            url = suspension_url(year)
+            observed.add(year)
+            try:
+                confirmed = suspensions(_fetch(client, url), year, sessions)
+            except ERRORS:
+                continue
+            for symbol, days in confirmed.items():
+                events[symbol].update({day: url for day in days})
+        apply_suspensions(quotes, events[code], since, end)
+
     for offset in range(0, len(codes), 50):
         if paused():
             return
@@ -98,7 +128,9 @@ def download(folder, request):
 
         def report(code, item, quotes, reason):
             nonlocal done, failed
-            selected = [q for d, q in quotes.items() if max(tasks[code], start) <= d <= end]
+            if item:
+                check_halts(code, quotes)
+            selected = [quotes[d] for d in sorted(quotes) if max(tasks[code], start) <= d <= end]
             problems = list(warnings)
             if item:
                 files.append(item)
@@ -192,6 +224,15 @@ def _prices(batch, stock, entry, request):
     return count
 
 
+def _remaining_gaps(stock, dates, rosters):
+    """Count missing sessions after merging, respecting verified exits and existing quotes."""
+    until = min(stock.get("delisted") or "9999-12-31", stock.get("absence_observed") or "9999-12-31")
+    known = {q["date"] for q in stock["quotes"]
+             if q["close"] is not None or q.get("status") in ("suspended", "untraded")}
+    return [d for d in dates if stock["listed"] <= d < until and d not in known and
+            (d not in rosters or rosters[d]["members"].get(stock["code"]) == stock["listed"])]
+
+
 def merge(folder, request):
     # The application supplies this base under the daily publication lock.
     # No network access is allowed during this step.
@@ -206,6 +247,8 @@ def merge(folder, request):
         current["dates"] = sorted(set(current["dates"]) | set(calendar["dates"]))
         if calendar["source"] not in current["source"]:
             current["source"] += " · " + calendar["source"]
+    sessions = [d for d in batch.get("calendar", {}).get("dates", [])
+                if request["start"] <= d <= request["end"]]
     seen = set()
     failed, usable, reason = 0, False, ""
     for part in data["groups"]:
@@ -224,8 +267,12 @@ def merge(folder, request):
             prices = _prices(batch, stock, entry, request)
             statements = _statements(stock, group["tables"], data["first"], request["as_of"])
             usable |= bool(prices or statements)
-            if entry["errors"]:
-                reason = "、".join(entry["errors"])[:220]
+            errors = list(entry["errors"])
+            gaps = _remaining_gaps(stock, sessions, batch.get("rosters", {}))
+            if gaps:
+                errors.append(f"仍缺 {len(gaps)} 个交易日，首日 {gaps[0]}")
+            if errors:
+                reason = "、".join(errors)[:220]
                 stock["history_error"] = reason
                 failed += 1
             else:

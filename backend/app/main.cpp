@@ -204,7 +204,7 @@ int main(int argc,char**argv)try{
     int port=std::stoi(cs::env("CS_PORT","8080"));
     if(port<1||port>65535)throw std::runtime_error("端口范围无效");
     cs::App app;
-    std::cout<<"CompoundScale V1.0 http://127.0.0.1:"<<port<<" / "<<app.market()->dates.size()<<" trading days, "
+    std::cout<<"CompoundScale V1.1 http://127.0.0.1:"<<port<<" / "<<app.market()->dates.size()<<" trading days, "
              <<app.market()->data.value("roster_count",app.market()->data.at("securities").size())<<" securities"<<std::endl;
     return cs::serve(app,port);
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}

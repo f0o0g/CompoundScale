@@ -166,8 +166,8 @@ inline J upload(J& state,const J& body,const fs::path& dir) {
     check(dot!=string::npos,"文件名缺少扩展名");
     auto ext=filename.substr(dot);
     for (char& c:ext) c=char(std::tolower(static_cast<unsigned char>(c)));
-    check(ext==".pdf" || ext==".xlsx" || ext==".txt" || ext==".csv" || ext==".md",
-          "支持文字版 PDF、XLSX、CSV、Markdown 和 TXT");
+    check(ext==".pdf" || ext==".xlsx" || ext==".txt" || ext==".csv" || ext==".md" || ext==".json",
+          "支持文字版 PDF、XLSX、CSV、Markdown、JSON 和 TXT");
     if (ext==".pdf") check(bytes.starts_with("%PDF-"),"无效的 PDF 文件");
     if (ext==".xlsx") check(bytes.starts_with("PK\003\004"),"无效的 XLSX 文件");
     auto id="doc-"+random_token(), stored=id+ext;
@@ -186,6 +186,7 @@ inline J upload(J& state,const J& body,const fs::path& dir) {
             const bool pdf=ext==".pdf";
             string text=pdf ? tool(dir,"pdftotext",{"-layout","-enc","UTF-8",stored,"-"},16*1024*1024) : bytes;
             if (text.starts_with("\xef\xbb\xbf")) text.erase(0,3);
+            if(ext==".json")text=J::parse(text).dump(2);
             size_t start=0,num=0,missing=0;
             bool quoted=false;
             for (size_t i=0;i<=text.size();++i) {

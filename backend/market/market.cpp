@@ -216,9 +216,12 @@ Market::Market(json batch,std::string ts,std::string kind):
         if(data.contains("roster_history")){
             const auto& history=data.at("roster_history");
             require(history.is_object(),"历次沪市 A 股清单格式错误");
-            for(const auto& [day,count]:history.items())
-                require(valid_date(day)&&day<=latest&&count.is_number_integer()&&count>2000&&
-                        (day!=latest||count==main+star),"历史清单日期或总数异常");
+            for(const auto& [day,count]:history.items()){
+                const auto* roster=roster_for(data,day);
+                require(valid_date(day)&&day<=latest&&count.is_number_integer()&&count>0&&
+                        (day!=latest||count==main+star)&&(!roster||count==roster->at("members").size()),
+                        "历史清单日期或总数异常");
+            }
         }
     }
     dates.assign(all.begin(),all.end());

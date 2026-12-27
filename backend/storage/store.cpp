@@ -1,4 +1,5 @@
 #include "storage/store.hpp"
+#include <map>
 #include <regex>
 #ifdef CS_POSTGRES
 #include <libpq-fe.h>
@@ -35,6 +36,113 @@ Store::Store(fs::path root):dir(std::move(root)),pg(!env("CS_DATABASE_URL").empt
 #endif
     }
 }
+namespace {
+// A release is immutable. Unchanged months, exchange rosters and groups of
+// disclosures share files across releases. Only the small manifest and the
+// current pointer are published after all their dependencies exist.
+using std::string;
+string write_part(const fs::path& parts,const json& records){
+    const auto bytes=records.dump();
+    const auto hash=sha256(bytes);
+    const auto path=parts/(hash+".json");
+    if(!fs::exists(path)||read_file(path)!=bytes)atomic_write(path,bytes);
+    return hash;
+}
+json read_part(const fs::path& parts,const json& ref){
+    const auto& hash=ref.get_ref<const string&>();
+    if(hash.size()!=64||hash.find_first_not_of("0123456789abcdef")!=string::npos)
+        throw std::runtime_error("发布分片编号无效");
+    const auto bytes=read_file(parts/(hash+".json"));
+    if(sha256(bytes)!=hash)throw std::runtime_error("发布分片校验失败");
+    return json::parse(bytes);
+}
+bool disclosure(const string& key){
+    return key=="filings"||key=="shares"||key=="earnings"||key=="financials"||
+           key=="cash_notes"||key=="dividends";
+}
+json split_snapshot(const fs::path& parts,const Market& m,const string& source){
+    json snapshot={{"layout","market-parts-v1"},{"source",source},{"updated_at",m.updated},
+                   {"records",json::object()},{"quotes",json::object()}};
+    auto& batch=snapshot["batch"]=json::object();
+    for(const auto& [key,value]:m.data.items())
+        if(key!="securities"&&key!="rosters")batch[key]=value;
+    if(m.data.contains("rosters")){
+        auto& refs=snapshot["rosters"]=json::object();
+        for(const auto& [date,roster]:m.data.at("rosters").items())
+            refs[date]=write_part(parts,roster);
+    }
+    // Retain the exact security order used by the original release digest.
+    // Keep only iterators until one particular month's data is serialized.
+    struct Slice {string code; json::const_iterator begin,end;};
+    std::map<string,std::vector<Slice>> months;
+    std::map<string,std::vector<const json*>> groups;
+    auto& securities=batch["securities"]=json::array();
+    for(const auto& company:m.data.at("securities")){
+        const auto& code=company.at("code").get_ref<const string&>();
+        groups[code.substr(0,4)].push_back(&company);
+        json meta=json::object();
+        for(const auto& [key,value]:company.items())
+            if(key!="quotes"&&!disclosure(key))meta[key]=value;
+        securities.push_back(std::move(meta));
+        const auto& quotes=company.at("quotes");
+        auto it=quotes.begin();
+        while(it!=quotes.end()){
+            const auto first=it;
+            const auto month=it->at("date").get_ref<const string&>().substr(0,7);
+            do{++it;}while(it!=quotes.end()&&it->at("date").get_ref<const string&>().starts_with(month));
+            months[month].push_back({code,first,it});
+        }
+    }
+    for(const auto& [prefix,group]:groups){
+        auto records=json::object();
+        for(const auto* company:group){
+            auto& entry=records[company->at("code").get_ref<const string&>()];
+            for(const auto& [key,value]:company->items())
+                if(disclosure(key))entry[key]=value;
+        }
+        snapshot["records"][prefix]=write_part(parts,records);
+    }
+    for(const auto& [month,slices]:months){
+        auto records=json::object();
+        for(const auto& slice:slices){
+            auto& quotes=records[slice.code]=json::array();
+            for(auto it=slice.begin;it!=slice.end;++it)quotes.push_back(*it);
+        }
+        snapshot["quotes"][month]=write_part(parts,records);
+    }
+    return snapshot;
+}
+json restore_snapshot(const fs::path& parts,json& snapshot){
+    auto batch=std::move(snapshot.at("batch"));
+    if(!snapshot.contains("layout"))return batch; // V1.0 and pilot releases
+    if(snapshot.at("layout")!="market-parts-v1")throw std::runtime_error("未知的发布格式");
+    std::map<string,json*> companies;
+    for(auto& company:batch.at("securities")){
+        companies.emplace(company.at("code").get<string>(),&company);
+        company["quotes"]=json::array();
+    }
+    if(snapshot.contains("rosters")){
+        auto& rosters=batch["rosters"]=json::object();
+        for(const auto& [date,hash]:snapshot.at("rosters").items())
+            rosters[date]=read_part(parts,hash);
+    }
+    for(const auto& ref:snapshot.at("records")){
+        auto records=read_part(parts,ref);
+        for(auto& [code,fields]:records.items()){
+            auto& company=*companies.at(code);
+            for(auto& [key,value]:fields.items())company[key]=std::move(value);
+        }
+    }
+    for(const auto& ref:snapshot.at("quotes")){
+        auto monthly=read_part(parts,ref);
+        for(auto& [code,rows]:monthly.items()){
+            auto& quotes=companies.at(code)->at("quotes");
+            for(auto& q:rows)quotes.push_back(std::move(q));
+        }
+    }
+    return batch;
+}
+}
 void Store::publish(const Market& m,const std::string& source)const{
 #ifdef CS_POSTGRES
     if(pg){
@@ -49,12 +157,10 @@ void Store::publish(const Market& m,const std::string& source)const{
 #endif
     auto file=dir/"releases"/(m.version+".json");
     if(!fs::exists(file)){
-        // Serialize the large batch directly. A JSON initializer containing
-        // m.data would copy the entire market tree before serializing it.
-        auto snapshot=m.data.dump();
-        snapshot.insert(0,"{\"batch\":");
-        snapshot+=",\"source\":"+json(source).dump()+",\"updated_at\":"+json(m.updated).dump()+"}";
-        atomic_write(file,snapshot);
+        if(m.data.value("universe","")=="sse_a")
+            atomic_write(file,split_snapshot(file.parent_path()/"parts",m,source).dump());
+        else
+            atomic_write(file,json{{"batch",m.data},{"source",source},{"updated_at",m.updated}}.dump());
     }
     atomic_write(dir/"current.json",json{{"id",m.version},{"source",source},{"updated_at",m.updated}}.dump());
 }
@@ -81,7 +187,8 @@ std::shared_ptr<Market> Store::load(std::string& source,const std::string& id)co
         if(!fs::exists(file))throw std::invalid_argument("找不到发布记录");
         auto snapshot=json::parse(read_file(file));
         auto& meta=id.empty()?current:snapshot;
-        source=meta.at("source");when=meta.at("updated_at");batch=std::move(snapshot.at("batch"));
+        source=meta.at("source");when=meta.at("updated_at");
+        batch=restore_snapshot(file.parent_path()/"parts",snapshot);
     }
     auto m=std::make_shared<Market>(std::move(batch),when,"real");
     if(m->version!=version)throw std::runtime_error("发布版本与数据不一致");

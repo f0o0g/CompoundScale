@@ -1,6 +1,8 @@
 #include "app/app.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -22,6 +24,46 @@ void progress(const fs::path& dir,json& job){
         const auto status=json::parse(read_file(file));
         for(auto key:{"done","failed","progress"})job[key]=status.at(key);
     }catch(const std::exception&){ /* An advisory progress file cannot authorize publication. */ }
+}
+
+// A job may have downloaded against an older version. Its offline merge
+// must preserve the identities, sessions and closes in the locked daily
+// release, even when the count of securities and the latest day agree.
+void verify_merge(const Market& base,const Market& next){
+    const auto& before=base.data;
+    const auto& after=next.data;
+    require(next.dates.back()==base.dates.back()&&after.value("universe","")=="sse_a"&&
+            after.at("securities").size()==before.at("securities").size(),
+            "历史任务不可替换当前证券范围或收盘日");
+    if(before.contains("rosters")){
+        for(const auto& [day,roster]:before.at("rosters").items())
+            require(after.contains("rosters")&&after.at("rosters").contains(day)&&
+                    after.at("rosters").at(day)==roster,"历史任务不可改写已核实的在市名录");
+    }
+    if(before.contains("calendar")){
+        const auto& old=before.at("calendar").at("dates");
+        const auto& days=after.at("calendar").at("dates");
+        require(std::includes(days.begin(),days.end(),old.begin(),old.end()),"历史任务不可删除已核实的交易日");
+    }
+    std::map<string,const json*> companies;
+    for(const auto& c:after.at("securities"))companies.emplace(c.at("code").get<string>(),&c);
+    for(const auto& old:before.at("securities")){
+        const auto found=companies.find(old.at("code").get_ref<const string&>());
+        require(found!=companies.end(),"历史任务不可移除原有证券");
+        const auto& company=*found->second;
+        for(auto key:{"listed","delisted","absence_observed"})
+            require(old.value(key,json(nullptr))==company.value(key,json(nullptr)),"历史任务不可改写原有上市区间");
+        const auto& quotes=company.at("quotes");
+        auto it=quotes.begin();
+        for(const auto& q:old.at("quotes")){
+            while(it!=quotes.end()&&it->at("date")<q.at("date"))++it;
+            require(it!=quotes.end()&&it->at("date")==q.at("date"),"历史任务不可删除原有行情");
+            if(q.at("date")==base.dates.back()||!q.at("close").is_null()||
+               q.value("status","")=="suspended"||q.value("status","")=="untraded")
+                require(*it==q,"历史任务不可改写已发布的行情或停牌记录");
+            ++it;
+        }
+    }
 }
 
 json prepare(const Market& m,const json& body,const string& id,const fs::path& dir){
@@ -156,16 +198,14 @@ void App::backfill(string id){
                 message="未取得可用历史资料，已保留上次数据。"+report.value("progress","");
             }else{
                 auto next=std::make_shared<Market>(import_batch(dir),now_cn(),"real");
-                if(next->dates.back()!=base->dates.back()||next->data.value("universe","")!="sse_a"||
-                   next->data.at("securities").size()!=base->data.at("securities").size())
-                    throw std::runtime_error("历史任务不可替换当前证券范围或收盘日");
-                release=next->version;
-                if(release!=base->version){
+                verify_merge(*base,*next);
+                if(next->version!=base->version){
                     store.publish(*next,dir.string());
                     std::lock_guard guard(market_mutex);
+                    release=next->version;
                     current=std::move(next);
                     source=dir.string();
-                }
+                }else release=base->version;
                 status=report.at("failed")==0?"success":"partial";
                 message=status=="success"?"历史资料已核验，请查看覆盖情况":"已合并可用资料，部分证券仍需核对";
             }

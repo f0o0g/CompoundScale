@@ -2,6 +2,7 @@
 import {computed,ref,watch,reactive} from 'vue'
 import {api,num,errorText,type Stock,type Session,type Budget} from './api'
 import Industry from './Industry.vue'
+import StockStatistics from './StockStatistics.vue'
 import LensLab from './LensLab.vue'
 import type {Lens,DocumentInfo as Doc} from './lens'
 import {companyNames,routes,type IndustryAdvice,type IndustryAnchor} from './industry'
@@ -9,12 +10,13 @@ interface Skill{id:string;name:string;content:string;version:number;kind?:string
 interface Preview {fingerprint:string;prompt:string;estimate:number;remaining:number;mode:string}
 type Inputs=Record<string,string|number|null>
 interface Run{id:string;code:string;year:number;quarters?:number;industry_mode?:number;cutoff:string;skill_id:string;status:string;analysis?:string;assumptions?:Inputs;inputs?:Inputs;source?:string;report?:string;version?:number;mode?:string;forecasts?:{version:number;report:string}[]}
-const props=defineProps<{stocks:Stock[];dates:string[];context:{code:string;date:string;seq:number};session:Session;active:boolean;date:string}>()
+const props=defineProps<{stocks:Stock[];dates:string[];context:{code:string;date:string;seq:number;stats:boolean};session:Session;active:boolean;date:string}>()
 defineEmits<{value:[prediction:IndustryAnchor]}>()
 const industry=ref<InstanceType<typeof Industry>>()
 const lab=ref<InstanceType<typeof LensLab>>(),lenses=ref<Lens[]>([])
 defineExpose({canLeave:()=>lab.value?.canLeave()!==false&&industry.value?.canLeave()!==false})
-const panel=ref(companyNames[props.context.code]?'industry':'lens')
+const panel=ref(props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens')
+const statistics=ref<InstanceType<typeof StockStatistics>>()
 const dates=computed(()=>[...props.dates].sort().reverse())
 const industryMode=ref(-1)
 const docs=ref<Doc[]>([]),skills=ref<Skill[]>([]),runs=ref<Run[]>([]),run=ref<Run>(),budget=ref<Budget>()
@@ -34,6 +36,10 @@ const fields=computed<Record<string,string>>(()=>{
 const selections=computed(()=>docs.value.filter(d=>full[d.id]||selected[d.id]?.length).map(d=>full[d.id]?{id:d.id,all:true}:{id:d.id,indices:[...selected[d.id]]}))
 const review=computed(()=>run.value?.status==='review'||run.value?.status==='complete')
 watch([notes,mode,selections],()=>{preview.value=undefined;confirmSend.value=false},{deep:true})
+watch(()=>props.session.deepseek_enabled,enabled=>{
+ if(!enabled)mode.value='mock'
+ preview.value=undefined;confirmSend.value=false
+})
 watch([inputs,source],()=>confirmCalc.value=false,{deep:true})
 async function act(fn:()=>Promise<void>){
  if(busy.value)return
@@ -67,6 +73,10 @@ const symbols=computed(()=>{
 })
 watch(code,()=>{if(!run.value&&['hydro','aluminum','earnings',''].includes(skill.value))skill.value=preferredSkill()})
 watch(()=>props.context.seq,()=>{
+  if(props.context.stats){
+    statistics.value?.selectStock(props.context.code,props.context.date)
+    panel.value='stats';return
+  }
   if(companyNames[props.context.code]){
     if(industry.value?.selectCompany(props.context.code,props.context.date)!==false)panel.value='industry'
   }else if(lab.value?.selectCompany(props.context.code,props.context.date)!==false)panel.value='lens'
@@ -109,6 +119,7 @@ function upload(e:Event,isSkill:boolean){
    }
  })
 }
+function addDocument(doc:Doc){selected[doc.id]=[];docs.value.unshift(doc)}
 async function showParts(d:Doc){if(d.parts)return;await act(async()=>{
  const result=await api<Doc>('/documents/'+d.id+'/preview')
  selected[d.id]??=[];Object.assign(d,result)
@@ -158,9 +169,12 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
    <button :aria-pressed="panel==='lens'" @click="panel='lens'">流派研究</button>
    <button :aria-pressed="panel==='industry'" @click="panel='industry'">行业预测</button>
    <button :aria-pressed="panel==='skill'" @click="panel='skill'">资料与 Skill</button>
+   <button :aria-pressed="panel==='stats'" @click="panel='stats'">个股统计</button>
  </div>
 </div>
 <p v-if="error&&panel!=='skill'" class="notice" role="alert">{{error}}</p>
+<StockStatistics ref="statistics" v-show="panel==='stats'" :active="panel==='stats'&&props.active" :docs="docs" :stocks="props.stocks"
+  :code="props.context.code||code" :date="props.context.date||props.date" :dates="dates" @uploaded="addDocument"/>
 <LensLab ref="lab" v-show="panel==='lens'" :active="panel==='lens'&&props.active" :skills="lenses" :stocks="props.stocks" :dates="dates"
   :session="props.session" :busy="busy" :budget="budget" :docs="docs" :code="props.context.code" :date="props.context.date||props.date"
   @load-doc="showParts" @upload="upload($event,false)" @refresh="act(update)" @added="lenses.push($event)"/>
@@ -202,8 +216,8 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
  <div class="split" v-else-if="run&&!review">
   <section class="panel stack">
    <h2>01　选择本次资料</h2>
-   <label>上传到个人服务器<input type="file" accept=".pdf,.txt,.csv,.xlsx,.md" @change="upload($event,false)"></label>
-   <small>支持文字 PDF、TXT、CSV、Excel (.xlsx)、Markdown。默认不发送任何文件。</small>
+   <label>上传到个人服务器<input type="file" accept=".pdf,.txt,.csv,.xlsx,.md,.json" @change="upload($event,false)"></label>
+   <small>支持文字 PDF、TXT、CSV、Excel (.xlsx)、Markdown、JSON。默认不发送任何文件。</small>
    <details v-for="d in docs" :key="d.id" @toggle="($event.target as HTMLDetailsElement).open && showParts(d)">
     <summary>{{d.filename}} · v{{d.version||1}} · {{full[d.id]?'全部':(selected[d.id]?.length||0)+' / '+d.count}}</summary>
     <p v-if="d.warning" class="warn">{{d.warning}}</p>
@@ -255,5 +269,6 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
 </fieldset>
 </template>
 <style scoped>
-.research-tabs{width:min(100%,398px);margin:0}
+.research-tabs{width:min(100%,465px);margin:0;flex-wrap:wrap}
+@media(max-width:410px){.research-tabs button{flex-basis:45%}}
 </style>

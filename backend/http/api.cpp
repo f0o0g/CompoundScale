@@ -5,6 +5,8 @@
 #include "valuation/plans.hpp"
 #include "valuation/liquidity.hpp"
 #include "research/service.hpp"
+#include "research/integrations.hpp"
+#include "research/statistics.hpp"
 #include "research/industry.hpp"
 #include "research/review.hpp"
 #include "research/evidence.hpp"
@@ -68,7 +70,7 @@ public:
             return respond(res,{{"ok",true}});
         }else if(r.method!="GET"||(user=principal(r)).empty())return error(res,401,"请先登录");
         respond(res,{{"username",user},{"can_manage_notes",can_manage_notes(user)},{"demo",false},{"mode","real"},
-               {"deepseek_enabled",!env("CS_DEEPSEEK_KEY").empty()}});
+               {"deepseek_enabled",!credentials(app.store.dir/"private","deepseek").key.empty()}});
     }
 };
 static json payload(const Request& r,const std::string& path){
@@ -95,6 +97,13 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
     if(path=="/session")return sessions.session(app,r,res);
     const auto user=sessions.principal(r);
     if(user.empty())return error(res,401,"登录已失效");
+    if(path=="/integrations"){
+        if(user!="owner")return error(res,403,"仅本人可配置服务");
+        if(r.method!="GET"&&r.method!="POST")return error(res,405,"不支持的接口配置操作");
+        if(r.body.size()>2048)return error(res,422,"请求过大");
+        std::lock_guard guard(app.research_mutex);
+        return respond(res,integrations(app.store.dir/"private",r.method=="GET"?json::object():payload(r,path)));
+    }
     const bool admin=path=="/admin/notes"||path.starts_with("/admin/notes/");
     if(admin||path=="/notes"||path.starts_with("/notes/")){
         if(admin&&!can_manage_notes(user))return error(res,403,"仅本人可管理笔记");
@@ -208,6 +217,11 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
             return respond(res,research_evidence(*app.market(param(r,"release_id")),param(r,"code"),param(r,"date")));
         auto body=payload(r,path);
         json evidence=nullptr;
+        if(path=="/research/statistics"){
+            if(r.method=="GET")body={{"code",param(r,"code")}};
+            if(r.method=="POST"&&body.value("action","")=="extract")
+                evidence=stats_context(*app.market(),body.at("code"),body.at("date"));
+        }
         if(path=="/research"&&r.method=="POST"&&body.value("kind","")=="lens"){
             auto batch=app.market(body.at("release_id").get<std::string>());
             evidence=research_evidence(*batch,body.at("code"),body.at("cutoff"));

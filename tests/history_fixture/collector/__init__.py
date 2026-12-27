@@ -12,6 +12,13 @@ if os.environ.get("CS_TEST_HISTORY") != "1":
 
 def public_prices(request, **kwargs):
     url = request.full_url
+    if "/commonSoaQuery.do?" in url:
+        assert "sqlId=GW_PL_JYTS_TFPXX" in url
+        assert "startStopDate=20250101" in url and "endStopDate=20251231" in url
+        halt = dict(productCode="600003", type="LSTP", controlType="TR", stopTime="WH",
+                    startStopDate="20251029", endStopDate="20251029")
+        page = dict(pageNo=1, pageCount=1, total=1, data=[halt])
+        return io.BytesIO(json.dumps(dict(sqlId="GW_PL_JYTS_TFPXX", pageHelp=page)).encode())
     assert "/dayk/" in url
     code = url.split("/dayk/")[1].split("?")[0]
     if code == "600002":
@@ -19,6 +26,8 @@ def public_prices(request, **kwargs):
         rows = [[20251024, 12, 100]]
     else:
         rows = [[20251028, 8, 120], [20251029, 9, 100], [20251030, 1, 80], [20251031, 2, 90]]
+        if code == "600003":
+            rows.pop(1)  # Confirmed exchange halt, unlike the unexplained gap for 600002.
     return io.BytesIO(json.dumps(dict(code=code, total=len(rows), begin=0, end=len(rows), kline=rows)).encode())
 
 

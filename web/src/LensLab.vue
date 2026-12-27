@@ -74,7 +74,11 @@ async function refresh(){
   rows.value=(await api<{runs:StudyRow[]}>('/research')).runs.filter(r=>r.kind==='lens').reverse()
 }
 onMounted(()=>{void readCards();void act(refresh)})
-watch(()=>props.active,active=>{if(active&&!working.value)void act(refresh)})
+watch(()=>props.active,active=>{
+  if(!active)confirmed.value=false
+  else if(!working.value)void act(refresh)
+})
+watch(live,available=>{if(!available)mode.value='mock'})
 watch(lensId,()=>{showAll.value=false})
 function uploadSkill(event:Event){
   const input=event.target as HTMLInputElement,file=input.files?.[0]
@@ -147,7 +151,7 @@ function open(id:string){
   if(canLeave())void act(()=>view(id))
 }
 function send(){
-  if(!preview.value||!confirmed.value||!record.value)return
+  if(!preview.value||!confirmed.value||!record.value||(preview.value.mode==='live'&&!live.value))return
   const id=record.value.id,p=preview.value
   void act(async()=>{
     confirmed.value=false
@@ -233,7 +237,8 @@ const status=(r:StudyRow)=>r.stance?stances[r.stance]:r.status==='preview'?'待�
     <p v-else class="notice">确认后将向 DeepSeek 发送下方内容。预计预留 ¥ {{num(preview.estimate,4)}}，本月剩余 ¥ {{num(budget?.remaining,4)}}。</p>
     <pre>{{preview.prompt}}</pre>
     <p v-if="preview.estimate>(budget?.remaining??0)" class="warn">可用额度不足，请减少选区或核对月度预算。</p>
-    <label class="check"><input v-model="confirmed" type="checkbox">{{preview.mode==='mock'?'已核对选区，确认本地演练':'已核对选区，同意发送给 DeepSeek 并计费'}}</label>
+    <p v-if="preview.mode==='live'&&!live" class="warn">DeepSeek 暂不可用，请检查「设置与任务」中的 API 接入和预算。</p>
+    <label class="check"><input v-model="confirmed" type="checkbox" :disabled="preview.mode==='live'&&!live">{{preview.mode==='mock'?'已核对选区，确认本地演练':'已核对选区，同意发送给 DeepSeek 并计费'}}</label>
     <button class="primary" :disabled="!confirmed||preview.estimate>(budget?.remaining??0)||(preview.mode==='live'&&!live)" @click="send">{{preview.mode==='mock'?'生成核查清单':'确认发送给 DeepSeek'}}</button>
   </section>
   <section v-else-if="record" class="panel stack">
@@ -320,7 +325,7 @@ const status=(r:StudyRow)=>r.stance?stances[r.stance]:r.status==='preview'?'待�
             <button class="primary" :disabled="!ready" @click="prepare">预览研究内容</button>
           </div>
         </div>
-        <small>{{!ready?(lensId==='devil'&&!thesis.trim()?'请先填写要反驳的投资理由。':'请选择依据或填写观点。'):mode==='mock'?'根据所选内容匹配关键词和核查问题。未启用外部调用。':'发送前请核对完整内容和预算。'}}</small>
+        <small>{{!ready?(lensId==='devil'&&!thesis.trim()?'请先填写要反驳的投资理由。':'请选择依据或填写观点。'):mode==='mock'?'根据所选内容匹配关键词和核查问题。未启用外部调用。':'发送前请核对完整内容和预算。'}}<template v-if="!live">可在「设置与任务」接入 DeepSeek。</template></small>
       </section>
     </div>
   </div>

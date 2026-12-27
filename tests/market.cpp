@@ -1,4 +1,6 @@
 #include "market.hpp"
+#include "storage/store.hpp"
+#include <chrono>
 #include <iostream>
 #include <cmath>
 #include <stdexcept>
@@ -111,7 +113,11 @@ void mixed_timestamps(json batch){
     c["quotes"][1]["close"]=10;
     c["dividends"]=json::array({json{{"id","a"},{"ex","2025-10-31"},{"year",2024},{"pub",early},{"cash_a",200}},
                                 json{{"id","a"},{"ex","2025-10-31"},{"year",2024},{"pub",late},{"cash_a",300}}});
-    const auto detail=Market(batch,"","real").history("600900","2025-10-31",false);
+    const Market market(batch,"","real");
+    const auto detail=market.history("600900","2025-10-31",false);
+    const auto coverage=market.coverage("2025-10-30","2025-10-31").at("rows").at(0);
+    check(coverage["filings"]==1&&coverage["shares"]==1&&coverage["dividends"]==1,
+          "coverage counts each visible period, effective date or event once");
     near(detail["annual"]["pe"],50);
     near(detail["annual"]["yield"],3);
     check(detail["filings"][0]["pub"]==late&&detail["dividends"][0]["pub"]==late&&
@@ -208,21 +214,68 @@ void full_exchange(){
     data["roster_date"]=prior;reject();
     data["roster_date"]=today;data["roster_count"]=2317;reject();
     data["roster_count"]=2318;
+    data["roster_history"][prior]=2317;reject();
+    data["roster_history"][prior]=2318;
     lists[today]["members"]["600000"]="2020-01-01";
     reject();
     data.erase("rosters");
     for(int n=1700;n<2318;++n)stocks[n]["code"]=std::to_string(603000+n-1700);
     reject();
 }
+// Optional capacity and recovery check. Operates on a new local directory,
+// never an existing application or PostgreSQL instance.
+void storage_check(const fs::path& source,const fs::path& target){
+    using namespace std::chrono;
+    check(env("CS_DATABASE_URL").empty()&&fs::create_directory(target),
+          "storage check needs a fresh output directory and no CS_DATABASE_URL");
+    Store store(target);
+    auto start=steady_clock::now();
+    auto elapsed=[&]{
+        auto now=steady_clock::now();
+        auto ms=duration_cast<milliseconds>(now-start).count();
+        start=now;
+        return ms;
+    };
+    json report;
+    std::string version;
+    {
+        Market m(import_batch(source),now_cn(),"real");
+        report["import_ms"]=elapsed();
+        version=m.version;
+        store.publish(m,source.string());
+        report["publish_ms"]=elapsed();
+    }
+    std::string restoredSource;
+    start=steady_clock::now();
+    const auto restored=store.load(restoredSource);
+    check(restored&&restoredSource==source.string()&&restored->version==version,"release replay changed");
+    report["restore_ms"]=elapsed();
+    report["release_id"]=version;
+    const auto screen=restored->screens("",false,false,false);
+    report["screen_ms"]=elapsed();
+    report["listed"]=screen.at("rows").size();
+    report["priced"]=screen.at("quote_count");
+    report["status_counts"]=screen.at("status_counts");
+    auto coverage=restored->coverage("","");
+    report["coverage_ms"]=elapsed();
+    report["calendar_days"]=coverage.at("days");
+    report["companies"]=coverage.at("rows").size();
+    std::cout<<report.dump()<<"\n";
+}
 int main(int argc,char**argv)try{
+    if(argc==4&&std::string(argv[2])=="--storage-check"){
+        storage_check(argv[1],argv[3]);
+        return 0;
+    }
     auto raw=import_batch(argc>1?argv[1]:"samples/real");
-    Market market(raw,now_cn(),"real");
     if(argc>1) {
+        Market market(std::move(raw),now_cn(),"real");
         auto latest=market.screens("",false,false,false);
         std::cout<<market.dates.size()<<" dates, latest "<<latest["date"]<<"\n";
         for(auto& r:latest["rows"])std::cout<<r["code"]<<" "<<r["pe"]<<" "<<r["pb"]<<" "<<r["yield"]<<"\n";
         return 0;
     }
+    Market market(raw,now_cn(),"real");
     for(auto day:{"2025-10-30","2025-10-31"}){
         auto x=market.history("600900",day,false);
         const auto& r=x.at("rolling");

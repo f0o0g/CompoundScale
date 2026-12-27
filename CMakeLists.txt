@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CompoundScale VERSION 1.0.0 LANGUAGES CXX)
+project(CompoundScale VERSION 1.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -16,6 +16,7 @@ add_library(core backend/platform.cpp backend/market/market.cpp backend/market/c
   backend/valuation/models.cpp backend/valuation/plans.cpp backend/valuation/percentiles.cpp
   backend/research/industry.cpp backend/research/hydro.cpp backend/research/aluminum.cpp
   backend/research/evidence.cpp backend/research/lenses.cpp backend/research/review.cpp
+  backend/research/integrations.cpp backend/research/statistics.cpp
   backend/portfolio/ledger.cpp backend/portfolio/watch.cpp
   backend/valuation/valuation.cpp backend/storage/store.cpp backend/research/service.cpp)
 target_include_directories(core PUBLIC backend)
@@ -40,12 +41,13 @@ if(BUILD_TESTING)
   target_link_libraries(market_tests PRIVATE core)
   add_test(NAME market COMMAND market_tests)
   set_tests_properties(market PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-  foreach(test_name IN ITEMS platform financials forecast liquidity models percentiles hydro aluminum industry evidence lenses review ledger watch)
+  foreach(test_name IN ITEMS platform financials forecast liquidity models percentiles hydro aluminum industry evidence lenses review ledger watch integrations statistics)
     add_executable(${test_name}_tests tests/${test_name}.cpp)
     target_link_libraries(${test_name}_tests PRIVATE core)
     add_test(NAME ${test_name} COMMAND ${test_name}_tests)
     set_tests_properties(${test_name} PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
   endforeach()
+  set_tests_properties(integrations statistics PROPERTIES ENVIRONMENT "CS_DEEPSEEK_KEY=;CS_TUSHARE_TOKEN=")
   add_executable(notes_tests tests/notes.cpp)
   target_link_libraries(notes_tests PRIVATE core)
   add_test(NAME notes COMMAND notes_tests)
