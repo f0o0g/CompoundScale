@@ -48,6 +48,9 @@ async function login(){await req('/session','POST',{username:'owner',password})}
 try{
   await start()
   await req('/screens','GET',undefined,401)
+  await req('/history/coverage','GET',undefined,401)
+  await req('/history/jobs','GET',undefined,401)
+  await req('/history/jobs','POST',{action:'start'},401)
   const watchPath='/portfolio/watch',ledgerPath='/portfolio/ledger'
   for(const path of [watchPath,ledgerPath]){
     await req(path,'GET',undefined,401)
@@ -70,6 +73,15 @@ try{
   await req('/industry/versions','POST',{},401)
   await req('/session','POST',{username:'owner',password:'wrong'},401)
   await login()
+  assert.equal((await req('/history/jobs')).status,'idle')
+  await req('/history/jobs','POST',{action:'start'},403,{Origin:'https://invalid.example'})
+  await req('/history/jobs','POST',{action:'start'},422)
+  await req('/history/coverage?start=2025-11-01&end=2025-10-30','GET',undefined,422)
+  const coverage=await req('/history/coverage?start=2025-10-30')
+  assert.equal(coverage.rows[0].priced,2)
+  assert.equal(coverage.rows[0].expected,0)
+  assert.equal(coverage.rows[0].outside_calendar,2)
+  assert.equal(coverage.rows[0].missing,0)
   for(const path of [watchPath,ledgerPath]){
     await req(path,'POST',{},403,{Origin:'https://invalid.example'})
     await req(path,'POST',{action:'add'},422)

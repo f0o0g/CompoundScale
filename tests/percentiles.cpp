@@ -41,6 +41,7 @@ int main()try{
     const auto& rolling=result.at("rolling").at("1");
     const auto& pe=rolling.at("pe");
     check(pe.at("count")==4,"positive PE samples");
+    check(pe.at("first")=="2023-08-01"&&pe.at("last")=="2024-02-29","actual PE range");
     near(pe.at("current"),20);
     near(pe.at("rank_pct"),50);
     near(pe.at("q25"),17.5);
@@ -59,7 +60,8 @@ int main()try{
     const auto& annual=result.at("annual").at("1");
     check(annual.at("pe").at("count")==3,"annual independent from rolling");
     near(annual.at("pe").at("rank_pct"),50);
-    near(annual.at("pb").at("rank_pct"),50);
+    check(annual.at("pb").at("rank_pct").is_null(),"single observation is not a ranking");
+    check(annual.at("pb").at("first")=="2024-02-29"&&annual.at("pb").at("last")=="2024-02-29","single date");
     near(annual.at("pb").at("median"),4);
     check(annual.at("yield").at("count")==0,"annual missing yield");
     for(auto key:{"current","rank_pct","q25","median","q75"})
@@ -78,6 +80,6 @@ int main()try{
     const auto& firstStats=first.at("percentiles").at("rolling").at("all");
     check(firstStats.at("days")==1&&firstStats.at("pe").at("current")==first.at("rolling").at("pe"),
           "history integration");
-    near(firstStats.at("pe").at("rank_pct"),50);
+    check(firstStats.at("pe").at("rank_pct").is_null(),"one day cannot provide a historical rank");
     std::cout<<"Historical windows, percentiles, missing quotes and midrank passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

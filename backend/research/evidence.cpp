@@ -47,7 +47,7 @@ const json* latest_income(const json& c,const string& day) {
         for(const auto& f:c.at(table)){
             if(f.at("period")>day||!visible(text(f,"pub"),day))continue;
             if(!selected||f.at("period")>selected->at("period")||
-               (f.at("period")==selected->at("period")&&f.at("pub")>=selected->at("pub")))selected=&f;
+               (f.at("period")==selected->at("period")&&publication_key(f.at("pub"))>=publication_key(selected->at("pub"))))selected=&f;
         }
     }
     return selected;
@@ -61,7 +61,7 @@ json research_evidence(const Market& market,const string& code,const string& dat
     auto found=std::find_if(companies.begin(),companies.end(),[&](const json& c){return c.at("code")==code;});
     if(found==companies.end())throw std::invalid_argument("所选数据批次未收录该证券");
     const auto& c=*found;
-    if(day<text(c,"listed")||(!text(c,"delisted").empty()&&day>=text(c,"delisted")))
+    if(!market.member(c,day))
         throw std::invalid_argument("所选交易日不在该证券上市区间内");
 
     json out={{"code",code},{"name",c.at("name")},{"date",day},{"release_id",market.version},{"cards",json::array()}};
@@ -119,7 +119,10 @@ json research_evidence(const Market& market,const string& code,const string& dat
                     const string& note="",size_t years=1) {
         if(line.body.empty())return;
         string latest=pub;
-        for(size_t i=1;i<std::min(years,rows.size());++i)latest=std::max(latest,text(rows.at(i),"pub"));
+        for(size_t i=1;i<std::min(years,rows.size());++i){
+            auto stamp=text(rows.at(i),"pub");
+            if(publication_key(stamp)>publication_key(latest))latest=stamp;
+        }
         card(id,title,line.body+"。"+note,source,period,latest,tags);
     };
     Line growth{f,{}};
@@ -183,7 +186,9 @@ json research_evidence(const Market& market,const string& code,const string& dat
         series+=text(row,"period").substr(0,4)+" 年 ";
         if(!row.contains("profit")||!row.at("profit").is_number()){series+="缺失";continue;}
         series+=format(row.at("profit").get<double>()/1e8);
-        latest=std::max(latest,text(row,"pub"));++count;
+        auto stamp=text(row,"pub");
+        if(publication_key(stamp)>publication_key(latest))latest=stamp;
+        ++count;
     }
     if(count>=2)card("cycle","历年归母利润","归母净利润（亿元）按财年列示，"+series+"。",
                       "本批次 · 近五年可见年报，缺年不递补",period,latest,

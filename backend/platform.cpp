@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#include <thread>
 #else
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -76,15 +77,27 @@ void atomic_write(const fs::path &p,const std::string &s) {
     fs::create_directories(p.parent_path());
     auto tmp=p;
     tmp+="."+random_token().substr(0,16)+".tmp";
-    std::ofstream out(tmp,std::ios::binary);
-    out.write(s.data(),s.size());
-    out.close();
-    if(!out) throw std::runtime_error("存储写入失败");
+    try {
+        std::ofstream out(tmp,std::ios::binary);
+        out.write(s.data(),s.size());
+        out.close();
+        if(!out) throw std::runtime_error("存储写入失败");
 #ifdef _WIN32
-    if(!MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("无法原子发布");
+        // Short-lived readers can deny renaming either file. Retry the same
+        // atomic operation, never truncate or delete the published file.
+        for(int delay=5;!MoveFileExW(tmp.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);delay*=2){
+            const auto error=GetLastError();
+            if(delay>320||(error!=ERROR_SHARING_VIOLATION&&error!=ERROR_LOCK_VIOLATION&&error!=ERROR_ACCESS_DENIED))
+                throw std::runtime_error("无法原子发布 "+p.filename().string()+"，Windows 错误 "+std::to_string(error));
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        }
 #else
-    fs::rename(tmp,p);
+        fs::rename(tmp,p);
 #endif
+    } catch(...) {
+        std::error_code ignored;
+        fs::remove(tmp,ignored);
+        throw;
+    }
 }
 }

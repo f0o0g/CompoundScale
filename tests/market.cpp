@@ -52,6 +52,72 @@ void per_share_yield(json c){
     c["quotes"][1]["status"]="suspended";
     check(calc()["dps_yield"].is_null()&&calc()["dps_total"].is_null(),"suspension not priced");
 }
+void replay(json data){
+    const std::string today="2025-10-31",prior="2025-10-30",missing="2025-10-29";
+    auto& c=data["securities"][0];
+    data["calendar"]={{"source","exchange calendar"},{"dates",{missing,prior,today}}};
+    c["coverage_from"]=missing;
+    c["quote_source"]="https://example.com/closes";
+    c["quotes"][1].erase("source");
+    auto correction=c["dividends"][0];
+    correction["pub"]="2025-10-31 15:00:00";
+    correction["ex"]="2025-11-03";
+    c["dividends"].push_back(correction);
+    const auto oldProfit=c["filings"][4]["profit"];
+    auto restatement=c["filings"][4];
+    restatement["profit"]=-1e12;
+    restatement["pub"]="2025-10-31 15:00:01";
+    c["filings"].push_back(restatement);
+    Market m(data,"","real");
+    const auto gap=m.screens(missing,false,false,false);
+    auto coverage=m.coverage(missing,today);
+    const auto& row=coverage.at("rows").at(0);
+    check(coverage["days"]==3&&row["priced"]==2&&row["missing"]==1&&
+          row["gaps"][0]["start"]==missing&&row["gaps"][0]["end"]==missing&&
+          row["dividends"]==1,"independent calendar and latest visible dividend revision");
+    check(gap.at("calendar_known")==true&&gap.at("quote_count")==0&&gap.at("rows").size()==1&&
+          gap.at("rows")[0]["quote_status"]=="missing","calendar detects entire market missing quote");
+    auto detail=m.history("600900",today,false);
+    check(detail["history"][0]["quote_status"]=="missing"&&detail["dividends"].size()==1&&
+          detail["filings"][0]["profit"]==oldProfit,"visible versions match detail");
+    check(m.history("600900",prior,false)["dividends"].size()==2,"ex-date not backdated");
+    check(detail["evidence"]["rolling"]["pe"]["sources"].dump().find("https://example.com/closes")!=std::string::npos,
+          "inherited quote source");
+    near(detail["rolling"]["yield"],100*17935203585.83/(24468217716.0*28.10));
+    c["filings"][5]["pub"]="2025-10-31 15:00:00";
+    auto counts=Market(data,"","real").screens(today,false,false,false).at("status_counts");
+    check(counts["pe"]["na"]==1&&counts["pb"]["valid"]==1&&counts["dps_yield"]["missing"]==1,
+          "exactly 15:00 and separate status counts");
+    c["filings"][5]["pub"]=today;
+    near(valuation(c,today,false,false)["pe"],21.049299);
+    c["filings"].erase(1);
+    auto noTTM=valuation(c,today,false,false);
+    check(noTTM["pe"].is_null()&&noTTM["pb"].is_number(),"missing prior quarter");
+    c["quotes"][1]["status"]="untraded";
+    auto idle=valuation(c,today,false,false);
+    check(idle["close"].is_null()&&idle["quote_status"]=="untraded","stale close, no transactions");
+    c["quotes"][0]["status"]="suspended";
+    auto checked=Market(data,"","real").coverage(missing,today)["rows"][0];
+    check(checked["suspended"]==1&&checked["untraded"]==1&&checked["missing"]==1&&checked["priced"]==0,
+          "untraded and suspended sessions are not gaps");
+}
+void mixed_timestamps(json batch){
+    auto& c=batch["securities"][0];
+    const auto early="2025-10-31T09:00:00",late="2025-10-31 14:00";
+    c["filings"]=json::array({json{{"period","2024-12-31"},{"pub",early},{"profit",100},{"equity",500}},
+                              json{{"period","2024-12-31"},{"pub",late},{"profit",200},{"equity",600}}});
+    c["shares"]=json::array({json{{"date","2025-07-18"},{"pub",early},{"a",900},{"total",900}},
+                             json{{"date","2025-07-18"},{"pub",late},{"a",1000},{"total",1000}}});
+    c["quotes"][1]["close"]=10;
+    c["dividends"]=json::array({json{{"id","a"},{"ex","2025-10-31"},{"year",2024},{"pub",early},{"cash_a",200}},
+                                json{{"id","a"},{"ex","2025-10-31"},{"year",2024},{"pub",late},{"cash_a",300}}});
+    const auto detail=Market(batch,"","real").history("600900","2025-10-31",false);
+    near(detail["annual"]["pe"],50);
+    near(detail["annual"]["yield"],3);
+    check(detail["filings"][0]["pub"]==late&&detail["dividends"][0]["pub"]==late&&
+          detail["financials"]["rows"][0]["pub"]==late,"normalize comparison, keep source timestamps");
+    check(publication_key(late)==publication_key("2025-10-31T14:00:00"),"equal precision");
+}
 void full_exchange(){
     const std::string today="2025-10-31",prior="2025-10-30",early="2025-10-29";
     json data={{"universe","sse_a"},{"roster_date",today},{"as_of",today},{"complete",true},
@@ -75,6 +141,17 @@ void full_exchange(){
     retired["coverage_from"]=early;
     retired["quotes"][0]["date"]=early;
     stocks.push_back(retired);
+    check(Market(data,"","real").screens(prior,true,true,false)["coverage_complete"]==false,
+          "V1.0 count alone is not historical membership");
+    auto& lists=data["rosters"];
+    lists[prior]["source"]="exchange archive";
+    lists[today]["source"]="exchange closing roster";
+    for(const auto& security:stocks){
+        auto code=security.at("code").get<std::string>();
+        if(security.at("listed")<=prior)lists[prior]["members"][code]=security.at("listed");
+        if(security.at("delisted").is_null())lists[today]["members"][code]=security.at("listed");
+    }
+    stocks[0]["coverage_from"]=today;
     Market m(data,now_cn(),"real");
     auto latest=m.screens("",false,false,false);
     check(latest["universe_kind"]=="sse_a"&&latest["roster_date"]==today&&latest["roster_count"]==2318&&
@@ -82,7 +159,7 @@ void full_exchange(){
     check(latest["rows"][0]["close"].is_null()&&latest["rows"][1]["close"].is_null()&&
           latest["rows"][2]["pb"].is_null(),"empty prices and statements");
     auto previous=m.screens(prior,true,true,false);
-    check(previous["coverage_complete"]==true&&previous["quote_count"]==1&&
+    check(previous["coverage_complete"]==true&&previous["quote_count"]==1&&previous["roster_date"]==prior&&
           previous["rows"].size()==2318&&previous["rows"].back()["code"]=="605999","prior roster incl delisted");
     const auto history=m.screens(early,false,false,false);
     check(history.at("rows").size()==1&&history.at("coverage_complete")==false&&
@@ -95,6 +172,29 @@ void full_exchange(){
           missing["rolling"]["close"].is_null(),"missing quote stock still has details");
     check(m.history("605999",prior,false)["history"].size()==2,"retired stock history");
     check(m.history("600003",today,false)["dates"].size()==1,"new listing");
+    check(previous["roster_source"]=="exchange archive"&&previous["labels_historical"]==false&&
+          previous["calendar_known"]==false,"roster source independent of calendar");
+    auto& members=lists[prior]["members"];
+    members.erase("605999");
+    members["605998"]="2020-01-02";
+    const Market changed(data,"","real");
+    auto swapped=changed.screens(prior,true,true,false);
+    check(swapped["coverage_complete"]==false&&swapped["rows"].size()==2317,
+          "wrong historical member excluded even with earlier prices");
+    bool rejected=false;
+    try{changed.history("605999",prior,false);}catch(const std::invalid_argument&){rejected=true;}
+    check(rejected,"detail must respect a known roster");
+    members.erase("605998");
+    members["605999"]="2020-01-03";
+    check(Market(data,"","real").screens(prior,true,true,false)["coverage_complete"]==false,
+          "same code, different listing date");
+    members["605999"]="2020-01-02";
+    stocks.back()["delisted"]=nullptr;
+    stocks.back()["absence_observed"]=today;
+    Market absent(data,"","real");
+    check(absent.screens(today,false,false,false)["rows"].size()==2318&&
+          absent.screens(prior,false,false,false)["coverage_complete"]==true&&
+          absent.data.at("securities").back().at("delisted").is_null(),"absence is not delisting");
 
     auto reject=[&]{
         try{Market invalid(data,now_cn(),"real");}catch(const std::invalid_argument&){return;}
@@ -108,6 +208,9 @@ void full_exchange(){
     data["roster_date"]=prior;reject();
     data["roster_date"]=today;data["roster_count"]=2317;reject();
     data["roster_count"]=2318;
+    lists[today]["members"]["600000"]="2020-01-01";
+    reject();
+    data.erase("rosters");
     for(int n=1700;n<2318;++n)stocks[n]["code"]=std::to_string(603000+n-1700);
     reject();
 }
@@ -167,6 +270,8 @@ int main(int argc,char**argv)try{
     check(m2.screens(day,false,false,true)["rows"].size()==1,"after admission");
     check(m2.screens("",false,false,false)["coverage_complete"]==false,"sample marked complete");
     per_share_yield(raw.at("securities")[0]);
+    replay(raw);
+    mixed_timestamps(raw);
     full_exchange();
     std::cout<<"Two-day sample, 12 cells and point-in-time edge cases passed\n";
     return 0;

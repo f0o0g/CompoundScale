@@ -106,6 +106,16 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         return respond(res,result.body,result.status);
     }
     if(r.method=="POST"&&path=="/refreshes")return respond(res,app.refresh(),202);
+    if(path=="/history/coverage"||path=="/history/jobs"){
+        if(user!="owner")return error(res,403,"仅本人可访问历史数据与补采");
+        if(path=="/history/coverage"&&r.method=="GET")
+            return respond(res,app.market(param(r,"release_id"))->coverage(param(r,"start"),param(r,"end")));
+        if(path=="/history/jobs"){
+            if(r.method=="GET")return respond(res,app.history_jobs());
+            if(r.method=="POST")return respond(res,app.history_jobs(payload(r,path)),202);
+        }
+        return error(res,405,"不支持的历史数据操作");
+    }
     if(path=="/portfolio/watch"||path=="/portfolio/ledger"){
         if(user!="owner")return error(res,403,"仅本人可访问自选和持仓");
         const auto section=path.substr(11);

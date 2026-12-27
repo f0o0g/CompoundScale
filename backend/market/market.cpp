@@ -44,14 +44,36 @@ static bool published(const std::string& t){
     static const std::regex re(R"([0-9-]{10}[ T]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?)");
     return std::regex_match(t,re);
 }
-static bool active(const json& c,const std::string& date){
+static bool in_listing(const json& c,const std::string& date){
     const auto end=s(c,"delisted");
     return c.at("listed")<=date&&(end.empty()||end>date);
 }
+static bool active(const json& c,const std::string& date){
+    // First absence excludes the security from today's universe. It is
+    // not a verified delisting date or evidence of membership before it.
+    const auto absent=s(c,"absence_observed");
+    return in_listing(c,date)&&(absent.empty()||date<absent);
+}
+static const json* roster_for(const json& data,const std::string& day){
+    const auto it=data.find("rosters");
+    if(it==data.end())return nullptr;
+    const auto snapshot=it->find(day);
+    return snapshot==it->end()?nullptr:&snapshot.value();
+}
+static bool matches(const json& c,const json& roster){
+    const auto& members=roster.at("members");
+    auto it=members.find(c.at("code").get_ref<const std::string&>());
+    return it!=members.end()&&*it==c.at("listed");
+}
+bool Market::member(const json& c,const std::string& day)const{
+    const auto* roster=roster_for(data,day);
+    return active(c,day)&&(!roster||matches(c,*roster));
+}
 // An exchange listing date alone is not evidence that we covered that
 // security in a past screen. Include gaps (e.g. suspensions) inside coverage.
-static bool covered(const json& c,const std::string& day,const std::string& latest){
+static bool covered(const json& c,const std::string& day,const std::string& latest,const json* roster){
     if(!active(c,day))return false;
+    if(roster)return matches(c,*roster);
     if(day==latest)return true;
     if(c.contains("coverage_from")&&c.at("coverage_from")<=day)return true;
     const auto& quotes=c.at("quotes");
@@ -68,6 +90,31 @@ Market::Market(json batch,std::string ts,std::string kind):
     auto &univ=data.at("securities");
     require(univ.is_array()&&!univ.empty(),"股票范围为空");
     std::set<std::string> all,seen;
+    if(data.contains("calendar")){
+        const auto& calendar=data.at("calendar");
+        require(!s(calendar,"source").empty()&&calendar.contains("dates")&&calendar.at("dates").is_array(),
+                "交易日历缺少日期或来源");
+        std::string prev;
+        for(const auto& item:calendar.at("dates")){
+            require(item.is_string(),"交易日历格式无效");
+            const auto& day=item.get_ref<const std::string&>();
+            require(valid_date(day)&&day<=latest&&day>prev,"交易日历日期无效、倒序或重复");
+            all.insert(day);prev=day;
+        }
+    }
+    if(data.contains("rosters")){
+        require(data.at("rosters").is_object(),"在市名单快照格式无效");
+        for(const auto& [day,roster]:data.at("rosters").items()){
+            require(valid_date(day)&&day<=latest&&!s(roster,"source").empty()&&roster.contains("members")&&
+                    roster.at("members").is_object()&&!roster.at("members").empty(),"在市名单缺少日期、证券或来源");
+            for(const auto& [code,listed]:roster.at("members").items())
+                require(code.size()==6&&(main_board(code)||code.starts_with("688"))&&
+                        code.find_first_not_of("0123456789")==std::string::npos&&listed.is_string()&&
+                        valid_date(listed.get_ref<const std::string&>())&&listed<=day,"在市名单证券身份无效");
+            all.insert(day);
+        }
+    }
+    const auto* current_roster=roster_for(data,latest);
     std::size_t main=0,star=0,priced=0;
     for(auto &c:univ){
         std::string code=s(c,"code");
@@ -76,22 +123,28 @@ Market::Market(json batch,std::string ts,std::string kind):
         require(!s(c,"name").empty()&&valid_date(s(c,"listed")),"证券缺少名称或上市日期");
         if(c.contains("delisted")&&!c.at("delisted").is_null())
             require(valid_date(s(c,"delisted"))&&c.at("delisted")>c.at("listed"),"退市日期无效");
+        if(c.contains("absence_observed")&&!c.at("absence_observed").is_null())
+            require(valid_date(s(c,"absence_observed"))&&c.at("absence_observed")>c.at("listed")&&
+                    c.at("absence_observed")<=latest,"首次观察缺席日期无效");
         if(c.contains("coverage_from"))
             require(valid_date(s(c,"coverage_from"))&&c.at("coverage_from")<=latest,"证券覆盖起点无效");
         if(full)require(c.at("listed")<=latest,"全市场清单含尚未上市证券");
         const bool current=active(c,latest);
         if(current){
+            if(full&&current_roster)require(matches(c,*current_roster),"最新名录与证券代码或上市日期不符");
             if(main_board(code))++main;else ++star;
         }
         for(auto key:{"quotes","shares","dividends","filings"})require(c.at(key).is_array(),"记录列表格式错误");
         auto &quotes=c.at("quotes");
-        std::sort(quotes.begin(),quotes.end(),[](const json &a,const json &b){return a.at("date")<b.at("date");});
+        const auto chronological=[](const json &a,const json &b){return a.at("date")<b.at("date");};
+        if(!std::is_sorted(quotes.begin(),quotes.end(),chronological))
+            std::sort(quotes.begin(),quotes.end(),chronological);
         std::string prev;
         for(auto& q:quotes) {
             auto d=s(q,"date");
             require(valid_date(d)&&d<=latest&&prev!=d&&(!full||active(c,d)),"行情重复或日期无效");
             require(q.at("close").is_null()||(q.at("close").is_number()&&q.at("close")>0),"收盘价错误");
-            if(current&&d==latest&&q.at("close").is_number()&&s(q,"status")!="suspended")++priced;
+            if(current&&d==latest&&priced_quote(q))++priced;
             for(auto key:{"h_time","fx_time"})if(!s(q,key).empty())require(published(s(q,key)),"报价时点格式错误");
             all.insert(d);prev=d;
         }
@@ -105,7 +158,7 @@ Market::Market(json batch,std::string ts,std::string kind):
                     require(!s(r,"id").empty()&&r.at("year").is_number_integer(),"分红事件缺少编号或财年");
                     if(r.contains("paid"))require(valid_date(s(r,"paid"))&&s(r,"paid")>=date,"派现发放日无效");
                 }
-                auto k=(type=="dividends"?s(r,"id"):date)+"|"+s(r,"pub");
+                auto k=(type=="dividends"?s(r,"id"):date)+"|"+publication_key(s(r,"pub"));
                 auto& old=revisions[k];
                 require(!old||*old==r,"同一记录的相同版本存在冲突");
                 old=&r;
@@ -119,7 +172,7 @@ Market::Market(json batch,std::string ts,std::string kind):
             for(auto &f:c.at("financials")){
                 auto date=s(f,"period"),pub=s(f,"pub");
                 require(valid_date(date)&&date.ends_with("-12-31")&&published(pub)&&pub>=date,"年报期间或披露日期错误");
-                require(versions.insert(date+"|"+pub).second,"年报版本重复");
+                require(versions.insert(date+"|"+publication_key(pub)).second,"年报版本重复");
             }
         }
         if(c.contains("earnings")){
@@ -129,7 +182,7 @@ Market::Market(json batch,std::string ts,std::string kind):
                 auto date=s(f,"period"),pub=s(f,"pub");
                 require(valid_date(date)&&(date.ends_with("-03-31")||date.ends_with("-06-30")||
                     date.ends_with("-09-30")||date.ends_with("-12-31"))&&published(pub)&&pub>=date&&
-                    versions.insert(date+"|"+pub).second,"累计利润表报告期、版本或公告日期错误");
+                    versions.insert(date+"|"+publication_key(pub)).second,"累计利润表报告期、版本或公告日期错误");
                 for(auto k:{"revenue","net_profit","profit","eps"})
                     require(f.at(k).is_null()||f.at(k).is_number(),"累计利润表数字格式错误");
             }
@@ -140,7 +193,7 @@ Market::Market(json batch,std::string ts,std::string kind):
             for(const auto& n:c.at("cash_notes")){
                 auto period=s(n,"period"),pub=s(n,"pub");
                 require(valid_date(period)&&period.ends_with("-12-31")&&published(pub)&&pub>=period&&
-                    versions.insert(period+"|"+pub).second&&n.at("restricted_cash").is_number()&&
+                    versions.insert(period+"|"+publication_key(pub)).second&&n.at("restricted_cash").is_number()&&
                     n.at("restricted_cash")>=0&&s(n,"source").starts_with("https://"),"受限资金记录无效");
             }
         }
@@ -158,6 +211,7 @@ Market::Market(json batch,std::string ts,std::string kind):
         require(s(data,"roster_date")==latest&&data.contains("roster_count")&&data.at("roster_count").is_number_integer()&&
                 data.at("roster_count")==main+star,"沪市 A 股清单日期或在市总数不符");
         require(main>=1500&&star>=500&&main+star>2000,"沪市主板或科创板在市清单不完整");
+        if(current_roster)require(current_roster->at("members").size()==main+star,"当前在市名单数量不符");
         require(priced>0,"全市场当日无有效收盘价");
         if(data.contains("roster_history")){
             const auto& history=data.at("roster_history");
@@ -168,20 +222,37 @@ Market::Market(json batch,std::string ts,std::string kind):
         }
     }
     dates.assign(all.begin(),all.end());
-    version=sha256(mode+data.dump()).substr(0,24);
+    auto canonical=data.dump();
+    canonical.insert(0,mode);
+    version=sha256(canonical).substr(0,24);
 }
 static json head(const Market& m,const std::string& day){
     require(std::binary_search(m.dates.begin(),m.dates.end(),day),"无该交易日记录");
+    const auto* roster=roster_for(m.data,day);
+    bool known=false;
+    if(m.data.contains("calendar")){
+        const auto& dates=m.data.at("calendar").at("dates");
+        known=std::binary_search(dates.begin(),dates.end(),day);
+    }
     return {{"dates",m.dates},{"date",day},{"cutoff_at",day+" 15:00:00"},{"release_id",m.version},
+            {"calendar_known",known},{"calendar_source",known?s(m.data.at("calendar"),"source"):""},
+            {"roster_source",roster?s(*roster,"source"):""},{"labels_historical",day==m.dates.back()},
             {"mode",m.mode},{"updated_at",m.updated},{"source",s(m.data,"source")}};
 }
 json Market::screens(const std::string& date,bool annual,bool whole,bool index)const{
     auto day=date.empty()?dates.back():date;
     json result=head(*this,day),rows=json::array();
     const bool full=s(data,"universe")=="sse_a";
+    const auto* roster=roster_for(data,day);
+    // V1.0 saved a complete current list in the batch but only counts for
+    // preceding sessions. Counts cannot establish the historical identities.
+    bool confirmed=full&&(roster||(!data.contains("rosters")&&day==dates.back()));
+    json counts=json::object();
+    for(auto key:{"pe","pb","yield","dps_yield"})
+        counts[key]={{"valid",0},{"na",0},{"missing",0}};
     std::size_t unknown=0,tracked=0,priced=0;
     for(auto& c:data.at("securities")){
-        if(!covered(c,day,dates.back()))continue;
+        if(!covered(c,day,dates.back(),roster))continue;
         ++tracked;
         if(index&&c.contains("index_days")&&c.at("index_days").contains(day)){
             if(!c.at("index_days").at(day).get<bool>())continue;
@@ -193,24 +264,26 @@ json Market::screens(const std::string& date,bool annual,bool whole,bool index)c
         }
         auto r=valuation(c,day,annual,whole);
         if(r.at("close").is_number())++priced;
+        for(auto key:{"pe","pb","yield","dps_yield"}){
+            const auto& status=r.at("status").at(key);
+            auto& n=counts[key][status=="valid"?"valid":status=="missing"?"missing":"na"];
+            n=n.get<int>()+1;
+        }
         r.erase("evidence");
         r["finance"]=financial_summary(c,day);
         rows.push_back(std::move(r));
     }
-    // Count the dated A-share roster before intersecting index members.
-    bool confirmed=full&&day==dates.back();
-    if(full&&!confirmed&&data.contains("roster_history")){
-        const auto& history=data.at("roster_history");
-        confirmed=history.contains(day)&&history.at(day)==tracked;
-    }
+    if(roster&&tracked!=roster->at("members").size())confirmed=false;
+    result["status_counts"]=std::move(counts);
     result["universe_kind"]=full?"sse_a":"sample";
-    result["roster_date"]=full?s(data,"roster_date"):"";
-    result["roster_count"]=full?data.at("roster_count"):json(tracked);
+    result["roster_date"]=roster?day:full?s(data,"roster_date"):"";
+    result["roster_count"]=roster?json(roster->at("members").size()):full?data.at("roster_count"):json(tracked);
     result["coverage_complete"]=confirmed&&!unknown;
     result["quote_count"]=priced;
     result["rows"]=std::move(rows);
     auto caution=s(data,"warning");
     if(full&&!confirmed)caution+=" 该日缺少完整在市名单，仅列已覆盖证券，历史筛选可能存在幸存者偏差。";
+    if(day!=dates.back())caution+=" 历史简称与行业未核实，当前标签仅供导航。";
     if(unknown)caution+=" 上证综指历史名单缺失，"+std::to_string(unknown)+" 家无法确认成分资格。";
     result["warning"]=caution; result["unknown_membership"]=unknown;
     return result;
@@ -219,16 +292,16 @@ json Market::history(const std::string& code,const std::string &date,bool whole)
     auto day=date.empty()?dates.back():date;
     json out=head(*this,day);
     for(auto& c:data.at("securities"))if(c.at("code")==code){
-        require(active(c,day),"所选日期不在证券上市区间内");
+        require(member(c,day),"所选日期不在证券上市区间或当日名录内");
         out["code"]=code;out["name"]=c.at("name");out["industry"]=s(c,"industry");
         json hist=json::array(), companyDays=json::array();
         for(auto& d:dates){
-            if(d!=day&&!covered(c,d,dates.back()))continue;
+            if(d!=day&&!covered(c,d,dates.back(),roster_for(data,d)))continue;
             companyDays.push_back(d);
             if(d>day)continue;
             auto v=valuation(c,d,false,whole);
             auto fy=valuation(c,d,true,whole);
-            hist.push_back({{"date",d},{"close",v["close"]},{"pe",v["pe"]},{"pb",v["pb"]},{"yield",v["yield"]},
+            hist.push_back({{"date",d},{"close",v["close"]},{"quote_status",v["quote_status"]},{"pe",v["pe"]},{"pb",v["pb"]},{"yield",v["yield"]},
                 {"dps_yield",v["dps_yield"]},{"dps_total",v["dps_total"]},
                 {"annual",{{"pe",fy["pe"]},{"pb",fy["pb"]},{"yield",fy["yield"]},{"close",v["close"]},
                            {"dps_yield",fy["dps_yield"]},{"dps_total",fy["dps_total"]}}}});
@@ -237,13 +310,21 @@ json Market::history(const std::string& code,const std::string &date,bool whole)
         out["percentiles"]=percentiles(hist,day);
         out["history"]=std::move(hist);
         out["financials"]=financial_history(c,day);
-        auto& filings=out["filings"]=json::array();
-        for(const auto& item:c.at("filings"))
-            if(visible(s(item,"pub"),day)&&s(item,"period")<=day)filings.push_back(item);
-        auto& dividends=out["dividends"]=json::array();
-        for(const auto& item:c.at("dividends"))if(visible(s(item,"pub"),day)&&s(item,"ex")<=day)dividends.push_back(item);
-        std::sort(filings.begin(),filings.end(),[](const json& a,const json& b){return a.at("period")>b.at("period");});
-        std::sort(dividends.begin(),dividends.end(),[](const json& a,const json& b){return a.at("ex")>b.at("ex");});
+        // The detail view must show the same event revision as valuation.
+        for(auto key:{"filings","dividends"}){
+            const bool payout=std::string(key)=="dividends";
+            const auto stamp=payout?"ex":"period";
+            std::map<std::string,const json*> versions;
+            for(const auto& item:c.at(key)){
+                if(!visible(s(item,"pub"),day))continue;
+                auto& current=versions[s(item,payout?"id":"period")];
+                if(!current||publication_key(item.at("pub"))>publication_key(current->at("pub")))current=&item;
+            }
+            auto& list=out[key]=json::array();
+            for(const auto& [_,item]:versions)
+                if(item->at(stamp)<=day&&!item->value("cancelled",false))list.push_back(*item);
+            std::stable_sort(list.begin(),list.end(),[stamp](const json& a,const json& b){return a.at(stamp)>b.at(stamp);});
+        }
         for(std::string basis:{"rolling","annual"}){
             auto v=valuation(c,day,basis=="annual",whole);
             out["evidence"][basis]=std::move(v["evidence"]);v.erase("evidence");out[basis]=std::move(v);
@@ -258,7 +339,7 @@ json Market::evidence(const std::string& id)const{
     require(std::regex_match(id,m,re),"结果编号无效");
     for(const auto& c:data.at("securities"))if(c.at("code")==m[1].str()){
         auto r=head(*this,m[2]);
-        require(active(c,m[2]),"所选日期不在证券上市区间内");
+        require(member(c,m[2]),"所选日期不在证券上市区间或当日名录内");
         r["metric"]=valuation(c,m[2],m[3]=="annual",m[4]=="whole").at("evidence").at(m[5].str());
         return r;
     }

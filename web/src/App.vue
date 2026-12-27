@@ -7,6 +7,7 @@ import ValuationCenter from './ValuationCenter.vue'
 import Research from './Research.vue'
 import type {IndustryAnchor} from './industry'
 import Settings from './Settings.vue'
+import HistoryCoverage from './HistoryCoverage.vue'
 import Notes from './Notes.vue'
 import Portfolio from './Portfolio.vue'
 import type {Plan} from './forecast'
@@ -30,12 +31,14 @@ const data=ref<Screen>(),date=ref(''),basis=ref<Basis>('rolling'),view=ref<View>
 const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false),research=ref({code:'',date:'',seq:0})
 const revision=ref(0)
 const openedResearch=ref(false)
+const openedCoverage=ref(false)
 const researchPanel=ref<InstanceType<typeof Research>>()
 let request=0,scrollPosition=0,poll:number|undefined
 function clear(){
   toast.value='';detailSource.value=undefined;window.clearTimeout(toastTimer)
   managing.value=false;unsaved.value=false
   openedResearch.value=false
+  openedCoverage.value=false
   valuation.value=undefined
   ++request
   window.clearTimeout(poll)
@@ -109,6 +112,7 @@ async function go(next:string,admin=false,day=''){
   unsaved.value=false
   managing.value=next==='gear'&&admin&&!!session.value?.can_manage_notes
   if(next==='book')openedResearch.value=true
+  if(next==='gear')openedCoverage.value=true
   if(code.value&&next==='screen'&&tab.value==='screen'){
     code.value=''
     if(detailSource.value){detailSource.value=undefined;tab.value='portfolio';window.scrollTo(0,0);return}
@@ -132,7 +136,7 @@ onUnmounted(()=>{window.removeEventListener('expired',expired);window.clearTimeo
   <main v-else-if="!session" class="login">
     <section class="welcome">
       <div class="brand"><img src="/mark.svg" alt="">CompoundScale</div>
-      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.0</span>
+      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.1</span>
         <h1>从每一笔数据，<br>看清企业价值。</h1><p>沪市 A 股 · 历史估值与基本面研究</p>
       </div>
       <svg viewBox="0 0 600 190" aria-hidden="true" class="terrain">
@@ -189,7 +193,9 @@ onUnmounted(()=>{window.removeEventListener('expired',expired);window.clearTimeo
       <Notes v-if="tab==='notes'" :owner="session.can_manage_notes" @manage="go('gear',true)"/>
       <Notes v-if="managing" admin @back="go('gear')" @dirty="unsaved=$event" @read="go('notes')"/>
       <Settings v-else-if="tab==='gear'" :job="job" :session="session" :data="data" :busy="refreshing" @refresh="checkJob(true)" @manage="go('gear',true)"/>
+      <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing"
+        :full="data?.universe_kind==='sse_a'" :release="data?.release_id||''" @published="revision++;load()"/>
     </main>
-    <footer class="shell"><span>CompoundScale　/　V1.0</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
+    <footer class="shell"><span>CompoundScale　/　V1.1</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
   </template>
 </template>

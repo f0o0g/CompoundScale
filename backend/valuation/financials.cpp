@@ -100,7 +100,7 @@ Records annual_records(const json& c,const std::string& day){
             if(!p.ends_with("-12-31")||p>day||!visible(pub,day))continue;
             int year=std::stoi(p.substr(0,4));
             auto& found=years[year];
-            if(!found||found->at("pub")<=item.at("pub"))found=&item;
+            if(!found||publication_key(found->at("pub"))<=publication_key(pub))found=&item;
         }
     }
     return years;
@@ -109,7 +109,7 @@ void liquidity_basis(json& row,const json& c,const std::string& day){
     const json* note=nullptr;
     if(c.contains("cash_notes"))for(const auto& n:c.at("cash_notes")){
         if(n.at("period")!=row.at("period")||!visible(n.at("pub").get<std::string>(),day))continue;
-        if(!note||note->at("pub")<n.at("pub"))note=&n;
+        if(!note||publication_key(note->at("pub"))<publication_key(n.at("pub")))note=&n;
     }
     N restricted;
     if(note){
@@ -133,7 +133,7 @@ struct Payments {
         for(auto& d:c.at("dividends")){
             if(!visible(d.at("pub").get<std::string>(),day))continue;
             auto& current=latest[d.at("id").get<std::string>()];
-            if(!current||current->at("pub")<d.at("pub"))current=&d;
+            if(!current||publication_key(current->at("pub"))<publication_key(d.at("pub")))current=&d;
         }
         if(c.contains("dividend_since")&&c.at("dividend_since").is_string())since=c["dividend_since"].get<std::string>();
         if(c.contains("dividend_until")&&c.at("dividend_until").is_string())until=c["dividend_until"].get<std::string>();
@@ -265,7 +265,7 @@ json financial_history(const json& c,const std::string& day){
             for(const auto& entry:c.at("shares")){
                 if(entry.at("date")>day||!visible(entry.at("pub").get<std::string>(),day))continue;
                 if(!shares||entry.at("date")>shares->at("date")||
-                    (entry.at("date")==shares->at("date")&&entry.at("pub")>shares->at("pub")))shares=&entry;
+                    (entry.at("date")==shares->at("date")&&publication_key(entry.at("pub"))>publication_key(shares->at("pub"))))shares=&entry;
             }
             if(shares)eps=ratio(number(rows.front(),"profit"),number(*shares,"total"),1);
             if(eps)eps_basis="年报归母净利润 ÷ 所选日总股本（估算）";

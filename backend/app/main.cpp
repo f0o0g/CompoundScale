@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #ifdef _WIN32
@@ -19,17 +20,17 @@ static std::string scope(){
     if(value!="sse_a"&&value!="pilot")throw std::invalid_argument("CS_UNIVERSE 只支持 sse_a 或 pilot");
     return value;
 }
-static bool collect_batch(const std::string &dir,const std::string& previous){
+bool run_collector(const std::string& module,std::vector<std::string> args){
 #ifdef _WIN32
     auto exe=env("CS_PYTHON","python");
 #else
     auto exe=env("CS_PYTHON","python3");
 #endif
-    std::vector<std::string> args{exe,"-m","collector","--output",dir,"--universe",scope()};
-    if(!previous.empty()&&fs::is_regular_file(fs::path(previous)/"manifest.json")&&
-        previous!="samples/real"){
-        args.push_back("--previous");args.push_back(previous);
-    }
+    args.insert(args.begin(),{exe,"-m",module});
+#ifdef _WIN32
+    // The Windows spawn functions join argv into a single command line.
+    for(auto& a:args)if(a.find_first_of(" \t")!=std::string::npos)a="\""+a+"\"";
+#endif
     std::vector<char*> argv;
     for(auto& a:args)argv.push_back(a.data());
     argv.push_back(nullptr);
@@ -42,6 +43,14 @@ static bool collect_batch(const std::string &dir,const std::string& previous){
     while(waitpid(child,&status,0)<0)if(errno!=EINTR)return false;
     return WIFEXITED(status)&&WEXITSTATUS(status)==0;
 #endif
+}
+static bool collect_batch(const std::string &dir,const std::string& previous){
+    std::vector<std::string> args{"--output",dir,"--universe",scope()};
+    if(!previous.empty()&&fs::is_regular_file(fs::path(previous)/"manifest.json")&&
+        previous!="samples/real"){
+        args.push_back("--previous");args.push_back(previous);
+    }
+    return run_collector("collector",std::move(args));
 }
 App::App():store(env("CS_HOME",".var/instance")),state(store.state()),password(env("CS_PASSWORD")){
     auto path=store.dir/"private"/"owner.key";
@@ -66,6 +75,7 @@ App::App():store(env("CS_HOME",".var/instance")),state(store.state()),password(e
     }
     job["updated_at"]=current->updated;
     job["scope"]=scope();
+    recover_history();
     if(!sync_watch())job["watch_warning"]=true;
     if(env("CS_AUTO_REFRESH","1")=="1"){
         timer=std::jthread([this](std::stop_token stop){
@@ -89,6 +99,14 @@ App::App():store(env("CS_HOME",".var/instance")),state(store.state()),password(e
 }
 App::~App(){
     if(timer.joinable()){timer.request_stop();timer.join();}
+    if(history_worker.joinable()){
+        try{
+            std::lock_guard lock(history_mutex);
+            if(history_job.at("status")=="running")
+                atomic_write(store.dir/"batches"/history_job.at("id").get<std::string>()/"pause","1");
+        }catch(...){}
+        history_worker.join();
+    }
     if(worker.joinable())worker.join();
 }
 Snapshot App::market(std::string v){
@@ -124,19 +142,34 @@ void App::collect(std::string id){
     auto started=std::chrono::steady_clock::now();
     bool success=false,changed=false;
     try{
+        std::lock_guard publish(publication_mutex);
         std::string previous;
         {std::lock_guard lock(market_mutex);previous=source;}
+        auto old=market();
+        if(old->data.value("universe","")=="sse_a"&&!fs::is_regular_file(fs::path(previous)/"manifest.json"))
+            throw std::runtime_error("前次全市场批次缺少清单，无法安全增量刷新");
         auto nextDir=(store.dir/"batches"/id).string();
         fs::create_directories(store.dir/"batches");
         if(!collect_batch(nextDir,previous))throw std::runtime_error("采集进程终止");
         auto m=std::make_shared<Market>(import_batch(nextDir),now_cn(),"real");
-        auto old=market();
         if(scope()=="sse_a"&&m->data.value("universe","")!="sse_a")
             throw std::runtime_error("缺少完整沪市 A 股清单");
         if(old->data.value("universe","")=="sse_a"&&m->data.value("universe","")!="sse_a")
             throw std::runtime_error("全市场服务不能用试点覆盖");
         if(m->dates.back()<old->dates.back()||m->data.at("securities").size()<old->data.at("securities").size())
             throw std::runtime_error("行情日期倒退或范围缩小，未发布");
+        if(old->data.contains("rosters")){
+            for(const auto& [day,roster]:old->data.at("rosters").items())
+                if(!m->data.contains("rosters")||!m->data.at("rosters").contains(day)||
+                   m->data.at("rosters").at(day)!=roster)
+                    throw std::runtime_error("日常刷新丢失或改变了已核实的在市名单");
+        }
+        if(old->data.contains("calendar")){
+            const auto& earlier=old->data.at("calendar").at("dates");
+            const auto& days=m->data.at("calendar").at("dates");
+            if(!std::includes(days.begin(),days.end(),earlier.begin(),earlier.end()))
+                throw std::runtime_error("日常刷新丢失了已核实的交易日");
+        }
         changed=m->version!=old->version;
         store.publish(*m,nextDir);
         {std::lock_guard lock(market_mutex);current=m;source=nextDir;}

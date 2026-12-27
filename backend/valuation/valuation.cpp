@@ -31,6 +31,17 @@ bool valid_date(const std::string &d){
     for(size_t i=0;i<10;i++)if(i!=4&&i!=7&&(d[i]<'0'||d[i]>'9'))return false;
     return year_month_day{year{std::stoi(d.substr(0,4))},month{(unsigned)std::stoi(d.substr(5,2))},day{(unsigned)std::stoi(d.substr(8,2))}}.ok();
 }
+// Keep the original spelling in evidence and stored release hashes. Only
+// compare local timestamps after normalizing the separator and precision.
+std::string publication_key(std::string pub){
+    if(pub.size()>=16)pub[10]=' ';
+    if(pub.size()==16)pub+=":00";
+    return pub;
+}
+bool priced_quote(const json& q){
+    const auto status=str(q,"status");
+    return status!="suspended"&&status!="untraded"&&q.at("close").is_number()&&q.at("close")>0;
+}
 bool visible(const std::string &pub,const std::string &day){
     if(pub.size()<10)return false;
     int cmp=pub.compare(0,10,day);
@@ -58,14 +69,15 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
     const json *q=qi!=quotes.end()&&qi->at("date")==day?&*qi:nullptr,*cap=nullptr;
     for(auto& s:c.at("shares")){
         if(str(s,"date")>day||!visible(str(s,"pub"),day))continue;
-        if(!cap||str(s,"date")+str(s,"pub")>str(*cap,"date")+str(*cap,"pub"))cap=&s;
+        if(!cap||s.at("date")>cap->at("date")||(s.at("date")==cap->at("date")&&
+            publication_key(s.at("pub"))>publication_key(cap->at("pub"))))cap=&s;
     }
     std::map<std::string,const json*> reports;
     for(const auto& r:c.at("filings")){
         std::string p=str(r,"period"),pub=str(r,"pub");
         if(p>day||!visible(pub,day))continue;
         auto& record=reports[p];
-        if(!record||str(*record,"pub")<pub)record=&r;
+        if(!record||publication_key(record->at("pub"))<publication_key(pub))record=&r;
     }
     const json *fy=nullptr;
     for(auto it=reports.rbegin();it!=reports.rend();++it)
@@ -73,19 +85,24 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
     const json *f=annual?fy:(reports.empty()?nullptr:reports.rbegin()->second);
     auto period=f?str(*f,"period"):"";
     json row={{"code",c.at("code")},{"name",c.at("name")},{"industry",str(c,"industry")},{"date",day},{"period",period}};
-    auto price=q&&str(*q,"status")!="suspended"?num(*q,"close"):Num{};
+    const auto status=q?str(*q,"status"):"";
+    auto price=q&&priced_quote(*q)?num(*q,"close"):Num{};
     row["close"]=price&&*price>0?json(*price):json(nullptr);
+    row["quote_status"]=row["close"].is_number()?"priced":status=="suspended"?"suspended":
+                        status=="untraded"?"untraded":"missing";
+    const auto no_price=status=="suspended"?"停牌无当日价格":status=="untraded"?"无成交无当日价格":"缺少当日收盘价";
     Amount market,divMarket,profit,equity,cash;
     json common=json::array(),ps=json::array(),bs=json::array(),ds=json::array();
     std::string capErr,divErr;
     bool h=cap&&num(*cap,"h").value_or(0)>0;
-    if(!price||*price<=0)capErr=q&&str(*q,"status")=="suspended"?"停牌无当日价格":"缺少当日收盘价";
+    if(!price||*price<=0)capErr=no_price;
     else if(!cap||num(*cap,"total").value_or(0)<=0)capErr="缺少有效股本";
     else {
         auto total=*num(*cap,"total");
         auto a=num(*cap,"a");
         if(!a&&!c.value("has_h",false)&&!h)a=total;
         cite(common,*q,day+" A 股收盘价 "+q->at("close").dump()+" 元");
+        if(str(*q,"source").empty()&&!str(c,"quote_source").empty())common.push_back(str(c,"quote_source"));
         cite(common,*cap,str(*cap,"date")+" 生效，总股本 "+cap->at("total").dump()+" 股");
         if(!whole){
             market=fen(total*(*price));
@@ -133,7 +150,7 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
     // Per-share distributions are observed independently of verified aggregate
     // cash payments. The denominator is always the unadjusted A-share close.
     std::string dpsErr;
-    if(!price||*price<=0)dpsErr=q&&str(*q,"status")=="suspended"?"停牌无当日价格":"缺少当日收盘价";
+    if(!price||*price<=0)dpsErr=no_price;
     else if(annual&&!fy)dpsErr="缺少年报";
     else if(!covered("dps_since","dps_until"))dpsErr="每股派息记录覆盖不足";
     std::map<std::string,const json*> events;
@@ -142,7 +159,7 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
             auto pub=str(entry,"pub");
             if(!visible(pub,day))continue;
             auto& d=events[str(entry,"id")];
-            if(!d||str(*d,"pub")<pub)d=&entry;
+            if(!d||publication_key(d->at("pub"))<publication_key(pub))d=&entry;
         }
         // Select the latest visible version *before* applying the window, so
         // cancellation or a changed ex-date cannot revive an obsolete version.
@@ -193,6 +210,7 @@ json valuation(const json& c,const std::string &day,bool annual,bool whole){
     row["dps_reason"]=dpsErr;
     row["dps_total"]=dpsErr.empty()?json(per_share):json(nullptr);
     row["dps_yield"]=dpsErr.empty()?json(100*per_share/price.value()):json(nullptr);
+    row["status"]["dps_yield"]=dpsErr.empty()?"valid":"missing";
     auto emit=[&](std::string key,Amount n,Amount d,std::string formula,std::string why,json refs){
         std::string status="valid";
         if(!capErr.empty())why=capErr;

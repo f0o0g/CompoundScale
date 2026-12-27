@@ -1,12 +1,13 @@
 """Offline V1.0 collector checks. No market credentials or personal data."""
 import json
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from collector.bulk import (BALANCE, BONUS, CAPITAL, FLOW, INCOME, TABLES, assemble,
-                            distributions, fetch_table, merge_versions, previous_batch,
+                            collect_market, distributions, fetch_inputs, fetch_table, market_evidence, merge_versions, previous_batch,
                             share_records)
 
 
@@ -32,6 +33,87 @@ def company(code, day):
 
 
 class Bulk(unittest.TestCase):
+    @patch("collector.bulk.fetch_table")
+    def test_early_year_cash_flow_window(self, fetch):
+        fetch.return_value = {}
+        for month, first in (("01", 2025), ("04", 2025), ("05", 2026)):
+            for backfill in (False, True):
+                fetch.reset_mock()
+                fetch_inputs(None, f"2027-{month}-04", backfill=backfill)
+                flows = [c for c in fetch.call_args_list if c.args[1] == FLOW]
+                self.assertEqual([c.args[2:] for c in flows if len(c.args) == 3], [(first,)] * 4)
+                self.assertEqual([c.args[2:] for c in flows if len(c.args) == 4],
+                                 [(2016, first)] * (4 if backfill else 0))
+
+    def test_corrected_ex_date_keeps_identity_and_other_periods(self):
+        a = event()
+        b = event("2025-06-30", 1)
+        old = distributions("600010", [a, b], [], [], "2024-01-01", "2026-06-19")
+        correction = dict(a, EX_DIVIDEND_DATE="2026-06-22")
+        for first in (old, [dict(r, id="600010-2025-12-31-2026-06-19") if r["per_ten"]==2 else r for r in old]):
+            rows = distributions("600010", [correction, b], [], first, "2024-01-01", "2026-06-23")
+            self.assertEqual(len(rows), 3)
+            latest = {r["id"]: r for r in rows}
+            self.assertEqual(sorted((v["ex"], v["per_ten"]) for v in latest.values()),
+                             [("2026-06-19", 1), ("2026-06-22", 2)])
+            self.assertEqual(distributions("600010", [correction, b], [], rows, "2024-01-01", "2026-06-24"), rows)
+
+    def test_preserves_rosters_calendar_and_observed_absence(self):
+        tables = {k: {} for k in (INCOME, BALANCE, CAPITAL, BONUS, FLOW)}
+        prior, today, next_day = "2026-06-16", "2026-06-17", "2026-06-18"
+        codes = [str(600200 + i) for i in range(55)]
+        stocks = [company(c, prior) for c in codes]
+        previous = dict(as_of=prior, universe="sse_a", securities=stocks,
+                        calendar=dict(source="exchange", dates=["2026-06-15", prior]),
+                        rosters={prior: dict(source="exchange", members=dict.fromkeys(codes, "1999-11-10"))})
+        current = [company(c, today) for c in codes[1:]]
+        rosters, calendar = market_evidence(previous, current, today)
+        self.assertEqual(rosters[prior], previous["rosters"][prior])
+        self.assertNotIn(codes[0], rosters[today]["members"])
+        self.assertEqual(calendar["dates"], ["2026-06-15", prior, today])
+        self.assertIn("exchange", calendar["source"])
+        assemble(current, today, previous, tables, {})
+        self.assertIsNone(current[-1]["delisted"])
+        self.assertEqual(current[-1]["absence_observed"], today)
+        intermediate = dict(as_of=today, universe="sse_a", securities=current, rosters=rosters)
+        restored = [company(c, next_day) for c in codes]
+        assemble(restored, next_day, intermediate, tables, {})
+        self.assertFalse(restored[0].get("absence_observed"))
+        self.assertEqual([q["date"] for q in restored[0]["quotes"]], [prior, next_day])
+        with self.assertRaises(ValueError):
+            market_evidence(intermediate, restored, today)
+        with self.assertRaises(ValueError):
+            assemble([dict(restored[0], listed="2001-01-01")], next_day, intermediate, tables, {})
+
+    def test_daily_batch_persists_backfilled_evidence(self):
+        codes = [str(c) for c in (*range(603000, 604000), *range(605000, 605500), *range(688480, 688981))]
+        old, today = "2026-12-31", "2027-01-04"
+        members = dict.fromkeys(codes, "1999-11-10")
+        roster = dict(source="exchange", members=members)
+        previous = dict(as_of=old, universe="sse_a", roster_date=old, roster_count=len(codes),
+                        calendar=dict(source="benchmark", dates=["2026-12-30", old]),
+                        rosters={old: roster}, securities=[company(c, old) for c in codes])
+        annual = dict(REPORT_DATE="2025-12-31", NOTICE_DATE="2026-04-10", CURRENCY="CNY",
+                      PARENT_NETPROFIT=100, TOTAL_PARENT_EQUITY=500, NETCASH_OPERATE=120)
+        capital = dict(END_DATE=old, NOTICE_DATE=old, TOTAL_SHARES=1000, TOTAL_A_SHARES=1000,
+                       H_FREE_SHARE=0, LIMITED_H_SHARES=0, INFO_CODE=None)
+        tables = {key: dict.fromkeys(codes, [annual]) for key in (INCOME, BALANCE, FLOW)}
+        tables.update({CAPITAL: dict.fromkeys(codes, [capital]), BONUS: {}})
+        snapshot = (today, [company(c, today) for c in codes])
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            with patch("collector.bulk.previous_batch", return_value=previous), \
+                    patch("collector.bulk.snapshot", return_value=snapshot), \
+                    patch("collector.bulk.fetch_inputs", return_value=tables), \
+                    patch("collector.bulk.index_snapshot"), patch("collector.bulk.reports", return_value={}), \
+                    patch("collector.bulk.progress"):
+                collect_market(folder, date.fromisoformat(today))
+            batch = previous_batch(folder)
+        self.assertEqual(batch["rosters"][old], roster)
+        self.assertEqual(batch["rosters"][today]["members"], members)
+        self.assertEqual(batch["calendar"]["dates"], ["2026-12-30", old, today])
+        self.assertEqual(batch["securities"][0]["financials"][0]["ocf"], 120)
+
     @patch("collector.bulk.progress")
     def test_market_pagination(self, _progress):
         def page(code):

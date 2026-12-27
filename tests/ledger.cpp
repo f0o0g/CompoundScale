@@ -142,6 +142,11 @@ int main()try{
         check(row.at("weight_pct").is_null()&&row.at("exceeded")==false,"no false concentration");
     near(missing["summary"]["cost"],300);
     companies[2]["quotes"][1]["close"]=20;
+    companies[2]["quotes"][1]["status"]="untraded";
+    auto stale=ledger_view(Market(raw,"","real"),split);
+    check(stale["missing"]==missing["missing"]&&stale["summary"]["value"].is_null()&&
+          stale["summary"]["profit"].is_null(),"untraded last price must not value positions");
+    companies[2]["quotes"][1].erase("status");
     companies[2]["quotes"][1]["date"]="2025-11-03";
     raw["as_of"]="2025-11-03";
     Market weekend(raw,"","real");

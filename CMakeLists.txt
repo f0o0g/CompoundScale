@@ -11,7 +11,7 @@ if(MSVC)
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
-add_library(core backend/platform.cpp backend/market/market.cpp backend/notes/service.cpp
+add_library(core backend/platform.cpp backend/market/market.cpp backend/market/coverage.cpp backend/notes/service.cpp
   backend/valuation/financials.cpp backend/valuation/forecast.cpp backend/valuation/liquidity.cpp
   backend/valuation/models.cpp backend/valuation/plans.cpp backend/valuation/percentiles.cpp
   backend/research/industry.cpp backend/research/hydro.cpp backend/research/aluminum.cpp
@@ -32,7 +32,7 @@ if(CS_POSTGRES)
   target_compile_definitions(core PUBLIC CS_POSTGRES)
   target_link_libraries(core PUBLIC PostgreSQL::PostgreSQL)
 endif()
-add_executable(compoundscale backend/app/main.cpp backend/app/portfolio.cpp backend/http/api.cpp)
+add_executable(compoundscale backend/app/main.cpp backend/app/portfolio.cpp backend/app/history.cpp backend/http/api.cpp)
 target_link_libraries(compoundscale PRIVATE core)
 include(CTest)
 if(BUILD_TESTING)
@@ -40,7 +40,7 @@ if(BUILD_TESTING)
   target_link_libraries(market_tests PRIVATE core)
   add_test(NAME market COMMAND market_tests)
   set_tests_properties(market PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-  foreach(test_name IN ITEMS financials forecast liquidity models percentiles hydro aluminum industry evidence lenses review ledger watch)
+  foreach(test_name IN ITEMS platform financials forecast liquidity models percentiles hydro aluminum industry evidence lenses review ledger watch)
     add_executable(${test_name}_tests tests/${test_name}.cpp)
     target_link_libraries(${test_name}_tests PRIVATE core)
     add_test(NAME ${test_name} COMMAND ${test_name}_tests)

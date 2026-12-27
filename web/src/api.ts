@@ -10,12 +10,15 @@ export const basisNames = {rolling:'滚动',annual:'年报'}
 export type Values = Record<Key | 'close',number|null>
 export interface Stock extends Values {
   code:string;name:string;industry:string;period:string;reason:Partial<Record<Key,string>>
+  quote_status?:'priced'|'missing'|'suspended'|'untraded'
   dps_yield:number|null;dps_reason:string;dps_total:number|null
   finance:{period:string;roe:number|null;roic:number|null;fcf:number|null;debt_ratio:number|null;cash_conversion_5y:number|null;interest_coverage:number|null}
 }
 export interface Screen {
   rows:Stock[];dates:string[];date:string;cutoff_at:string;updated_at:string;release_id:string;mode:string;warning?:string
   universe_kind:'sse_a'|'sample';roster_count:number;roster_date:string;coverage_complete:boolean;quote_count:number;unknown_membership?:number
+  calendar_known:boolean;calendar_source:string;roster_source:string;labels_historical:boolean
+  status_counts?:Record<Key|'dps_yield',{valid:number;na:number;missing:number}>
 }
 export interface AnnualRow {
   period:string;pub:string|null;source?:string
@@ -25,6 +28,7 @@ export interface Financials {
   rows:AnnualRow[];count:number;eps:number|null;eps_basis:string;dividend:number|null;dividend_reason:string
 }
 export interface Distribution {
+  first?:string;last?:string
   count:number;current:number|null;rank_pct:number|null;q25:number|null;median:number|null;q75:number|null
 }
 export type Percentiles=Record<Basis,Record<'1'|'3'|'5'|'all',Record<Key,Distribution>&{start:string;days:number}>>

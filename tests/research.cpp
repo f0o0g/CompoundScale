@@ -11,8 +11,9 @@ static void verify(bool ok,const char* name) {
 }
 
 int main() try {
-    const auto dir=fs::temp_directory_path()/("cs-research-"+cs::random_token());
-    fs::create_directories(dir);
+    // Leave space for the document id and .parts.json even in a long Windows TEMP.
+    const auto dir=fs::temp_directory_path()/("cs-r-"+cs::random_token().substr(0,20));
+    verify(fs::create_directory(dir),"unable to create isolated research directory");
     struct Scratch {
         fs::path dir;
         ~Scratch(){std::error_code ec;fs::remove_all(dir,ec);}

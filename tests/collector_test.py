@@ -7,6 +7,25 @@ from collector.__main__ import (accounts, annual_accounts, ANNUAL, capital, coll
 
 
 class Samples(unittest.TestCase):
+    def test_revisions_keep_their_own_values(self):
+        def income(stamp, value):
+            return dict(REPORT_DATE="2025-12-31", NOTICE_DATE=stamp, UPDATE_DATE=None,
+                        CURRENCY="CNY", PARENT_NETPROFIT=value)
+        recent, old = income("2026-04-29", 120), income("2026-04-10", 100)
+        balance = dict(old, TOTAL_PARENT_EQUITY=500)
+        expected = [("2026-04-10", 100, 500), ("2026-04-29", 120, 500)]
+        for rows in ([recent, old], [old, recent]):
+            tables = {key: {"600010": []} for key in ANNUAL}
+            tables["FINANCE_GINCOME"]["600010"] = rows
+            tables["FINANCE_GBALANCE"]["600010"] = [balance]
+            for records in (annual_accounts(tables, "600010", "2026-05-01", []),
+                            accounts(rows, [balance], "600010", "2026-05-01")):
+                self.assertEqual([(r["pub"], r["profit"], r["equity"]) for r in records], expected)
+            before, = accounts(rows, [balance], "600010", "2026-04-20")
+            self.assertEqual(before["profit"], 100)
+        with self.assertRaises(ValueError):
+            accounts([old, dict(old, PARENT_NETPROFIT=123)], [], "600010", "2026-05-01")
+
     def test_income_revisions(self):
         row = dict(REPORT_DATE="2025-09-30", NOTICE_DATE="2025-10-30",
                    UPDATE_DATE="2025-11-07", CURRENCY="CNY", OPERATE_INCOME=813568.1,

@@ -59,7 +59,7 @@ std::optional<Int> close_price(const json* c,const string& day){
     const auto& quotes=c->at("quotes");
     if(quotes.empty()||quotes.back().at("date")!=day)return {};
     const auto& q=quotes.back();
-    if(!q.at("close").is_number()||field(q,"status")=="suspended")return {};
+    if(!priced_quote(q))return {};
     const auto value=q.at("close").get<double>();
     if(!std::isfinite(value)||value<0.01||value>max_fen/100.)return {};
     return std::llround(value*100.);

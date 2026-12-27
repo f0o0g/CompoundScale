@@ -10,6 +10,8 @@ struct Market {
     std::vector<std::string> dates;
     std::string version,updated,mode;
     explicit Market(json batch, std::string updated_at, std::string kind);
+    bool member(const json& company,const std::string& day) const;
+    json coverage(std::string start,std::string end) const;
     json screens(const std::string& date, bool annual, bool whole, bool index) const;
     json history(const std::string& code,const std::string& date,bool whole) const;
     json evidence(const std::string& id) const;
@@ -20,5 +22,7 @@ json percentiles(const json& history,const std::string& day);
 json financial_history(const json& company,const std::string& day);
 json financial_summary(const json& company,const std::string& day);
 bool visible(const std::string& pub, const std::string &date);
+std::string publication_key(std::string pub);
+bool priced_quote(const json& quote);
 bool valid_date(const std::string& date);
 }

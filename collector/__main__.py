@@ -66,7 +66,16 @@ def write_json(path, data):
     raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     tmp = path.with_suffix(".part")
     tmp.write_bytes((raw + "\n").encode("utf-8"))
-    tmp.replace(path)
+    # On Windows the server can briefly hold a progress file open during
+    # polling. Leave the published file intact until replacement succeeds.
+    for attempt in range(8):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 7:
+                raise
+            time.sleep(.005 * 2**attempt)
 
 
 def day(value):
@@ -198,30 +207,53 @@ def collect_earnings(client, codes, start, end, old):
         return previous, warning
 
 
+def _statements(inputs, code, end, source, *, annual=False):
+    """Apply statement revisions in disclosure order, never in page order."""
+    periods = {}
+    for rows, fields in inputs:
+        for row in rows:
+            dt = day(row["REPORT_DATE"])
+            if (annual and not dt.endswith("-12-31")) or row["CURRENCY"] != "CNY" or not row["NOTICE_DATE"]:
+                continue
+            pub = max(day(row["NOTICE_DATE"]), day(row.get("UPDATE_DATE") or row["NOTICE_DATE"]))
+            if not dt <= pub <= end:
+                continue
+            changes = periods.setdefault(dt, {}).setdefault(pub, {})
+            for key, field in fields.items():
+                value = row.get(field)
+                if not annual and key == "equity" and any(row.get(k) for k in (
+                        "OTHER_EQUITY_TOOL", "PREFERRED_SHARES", "PERPETUAL_BOND")):
+                    value = None
+                if key in changes and changes[key] != value:
+                    raise ValueError(f"{code} {dt} 同一披露版本的 {key} 冲突")
+                changes[key] = value
+    for dt, updates in sorted(periods.items()):
+        # The annual view combines all available statements. For valuation,
+        # a published income statement alone already supports PE (and vice versa).
+        required = set().union(*updates.values()) if annual else set()
+        facts = {} if annual else {"profit": None, "equity": None}
+        for pub, change in sorted(updates.items()):
+            facts.update(change)
+            if required.issubset(facts):
+                yield dict(facts, period=dt, pub=pub, source=source)
+
+
 def annual_accounts(tables, code, end, previous):
     """Retain each observed revision instead of projecting current values back in time."""
     history = {(f["period"], f["pub"]): f for f in previous if f["pub"] <= end}
-    periods = {}
-    for table, fields in ANNUAL.items():
-        for row in tables[table][code]:
-            dt = day(row["REPORT_DATE"])
-            if not dt.endswith("-12-31") or dt > end or row["CURRENCY"] != "CNY" or not row["NOTICE_DATE"]:
-                continue
-            pub = max(day(row["NOTICE_DATE"]), day(row.get("UPDATE_DATE") or row["NOTICE_DATE"]))
-            if pub > end:
-                continue
-            source = f"https://emweb.eastmoney.com/PC_HSF10/FinanceAnalysis/Index?type=web&code=SH{code}"
-            item = periods.setdefault(dt, dict(period=dt, pub=pub, source=source))
-            item["pub"] = max(item["pub"], pub)
-            item.update({key: row.get(field) for key, field in fields.items()})
-    for dt, item in periods.items():
-        key = (dt, item["pub"])
+    source = f"https://emweb.eastmoney.com/PC_HSF10/FinanceAnalysis/Index?type=web&code=SH{code}"
+    inputs = [(tables[table][code], fields) for table, fields in ANNUAL.items()]
+    fresh = list(_statements(inputs, code, end, source, annual=True))
+    newest = {r["period"]: r["pub"] for r in fresh}
+    for item in fresh:
+        dt, pub = item["period"], item["pub"]
+        key = (dt, pub)
         # New columns in a known version are not corrections to existing values.
         if key in history and any(item.get(k) != v for k,v in history[key].items()):
             # A data vendor may correct a value without changing the timestamp.
             # Retain the observed record and date the replacement conservatively.
             latest = max((k for k in history if k[0] == dt))
-            if dict(history[latest], pub=item["pub"]) == item:
+            if pub != newest[dt] or latest[1] >= end or dict(history[latest], pub=pub) == item:
                 continue
             item["pub"] = end
             key = (dt, end)
@@ -276,25 +308,8 @@ def capital(rows, code, end):
 
 def accounts(income, balance, code, end):
     source = f"https://data.eastmoney.com/bbsj/{code}.html"
-    periods = {}
-    for items, key, field in [(income, "profit", "PARENT_NETPROFIT"),
-                              (balance, "equity", "TOTAL_PARENT_EQUITY")]:
-        for row in items:
-            dt = day(row["REPORT_DATE"])
-            if not row["NOTICE_DATE"] or dt > end or row["CURRENCY"] != "CNY":
-                continue
-            # An updated vendor snapshot is not proof that this exact version
-            # was public on its first notice date. Do not backdate it.
-            pub = max(day(row["NOTICE_DATE"]), day(row["UPDATE_DATE"] or row["NOTICE_DATE"]))
-            event = periods.setdefault(dt, dict(period=dt, pub=pub, profit=None,
-                                                equity=None, source=source))
-            event["pub"] = max(event["pub"], pub)
-            if key == "equity" and any(row.get(k) for k in (
-                "OTHER_EQUITY_TOOL", "PREFERRED_SHARES", "PERPETUAL_BOND"
-            )):
-                continue
-            event[key] = row[field]
-    return [row for _, row in sorted(periods.items()) if row["pub"] <= end]
+    return list(_statements([(income, {"profit": "PARENT_NETPROFIT"}),
+                             (balance, {"equity": "TOTAL_PARENT_EQUITY"})], code, end, source))
 
 
 def verified(code, filings, end, bonus):

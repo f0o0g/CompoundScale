@@ -35,8 +35,7 @@ string text(const json& obj,const char* key,size_t max=128){
 const json* company(const Market& market,const string& code){
     const auto& day=market.dates.back();
     for(const auto& c:market.data.at("securities"))if(c.at("code")==code){
-        if(c.at("listed")>day||(c.contains("delisted")&&c.at("delisted").is_string()&&
-           c.at("delisted")!=""&&c.at("delisted")<=day))break;
+        if(!market.member(c,day))break;
         return &c;
     }
     return nullptr;
@@ -47,7 +46,8 @@ json reports(const json& c,const string& day){
         for(const auto& row:c.at(key)){
             const auto& period=row.at("period").get_ref<const string&>();
             const auto& pub=row.at("pub").get_ref<const string&>();
-            if(period<=day&&visible(pub,day)&&(!result.contains(period)||result.at(period)<pub))result[period]=pub;
+            if(period<=day&&visible(pub,day)&&(!result.contains(period)||
+               publication_key(result.at(period))<publication_key(pub)))result[period]=pub;
         }
     }
     return result;
@@ -162,7 +162,7 @@ void evaluate(const Market& market,const json& c,json& item,json& alerts,const s
             const auto previous=seen.empty()?string{}:seen.rbegin().key();
             for(const auto& [period,pub]:current.items()){
                 const bool known=seen.contains(period);
-                if(known&&seen.at(period)>=pub)continue;
+                if(known&&publication_key(seen.at(period))>=publication_key(pub))continue;
                 // Backfilling old years does not count as new publication.
                 if(known||period>previous)
                     notify("report",known?"财报披露版本更新":"新增可见财报",
@@ -234,7 +234,8 @@ bool watch_refresh(const Market& market,json& book){
         // A new watch starts today, never on the first day of its history.
         if(!last.empty()&&last<market.dates.back()){
             auto begin=std::upper_bound(market.dates.begin(),market.dates.end(),last);
-            for(auto d=begin;d!=market.dates.end();++d)evaluate(market,*c,item,alerts,*d);
+            for(auto d=begin;d!=market.dates.end();++d)
+                if(market.member(*c,*d))evaluate(market,*c,item,alerts,*d);
         }else evaluate(market,*c,item,alerts,market.dates.back());
         changed=changed||state!=before||count!=alerts.size();
     }
