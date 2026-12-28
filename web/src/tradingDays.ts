@@ -31,6 +31,15 @@ export function nearestDate(dates:string[],target:string){
   return stamp-Date.parse(dates[next-1])<=Date.parse(dates[next])-stamp?dates[next-1]:dates[next]
 }
 
+export function dayInPeriod(calendar:ReturnType<typeof tradingDays>,current:string,period:string){
+  const target=period+current.slice(period.length)
+  // When changing only the year, keep the displayed month if it has any sessions.
+  const sameMonth=calendar.byMonth.get(target.slice(0,7))
+  if(sameMonth)return nearestDate(sameMonth,target)
+  if(period.length!==4)return ''
+  return nearestDate(calendar.days.filter(d=>d.startsWith(period)),target)
+}
+
 export function shiftWeek(days:string[],current:string,direction:1|-1){
   const target=new Date(Date.parse(current)+direction*7*86400000).toISOString().slice(0,10)
   const choices=days.filter(d=>direction===1?d>current:d<current)

@@ -6,7 +6,7 @@ import LensReport from './LensReport.vue'
 import StockPicker from './StockPicker.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
 
-const props=defineProps<{stocks:Stock[];dates:string[];code:string;date:string;active:boolean;session:Session;
+const props=defineProps<{stocks:Stock[];release:string;code:string;date:string;active:boolean;session:Session;
   skills:Lens[];docs:DocumentInfo[];busy:boolean;budget?:Budget}>()
 const emit=defineEmits<{loadDoc:[d:DocumentInfo];upload:[event:Event];refresh:[];added:[skill:Lens]}>()
 const code=ref(props.code||props.stocks.find(s=>s.code==='600900')?.code||props.stocks[0]?.code||'600900')
@@ -51,19 +51,20 @@ function edit(){
   preview.value=undefined;confirmed.value=false;requestId.value='';record.value=undefined
   parentId.value='';thesis.value='';mode.value='mock';error.value='';history.value=false
 }
-let fetchId=0
-async function readCards(release=''){
+let fetchId=0,pinned=props.release
+async function readCards(release=pinned){
   const n=++fetchId;loading.value=true;error.value='';snapshot.value=undefined
+  pinned=release
   try{
     const data=await api<EvidenceSet>('/research/evidence?'+params({code:code.value,date:date.value,release_id:release}))
     if(n!==fetchId)return
-    date.value=data.date;snapshot.value=data
+    pinned=data.release_id;date.value=data.date;snapshot.value=data
   }catch(e){if(n===fetchId)error.value=errorText(e)}
   finally{if(n===fetchId)loading.value=false}
 }
-function selectCompany(symbol:string,day:string){
+function selectCompany(symbol:string,day:string,release=pinned){
   if(!canLeave())return false
-  edit();code.value=symbol;date.value=day;void readCards()
+  edit();code.value=symbol;date.value=day;void readCards(release)
   return true
 }
 async function refresh(){
@@ -188,7 +189,7 @@ const status=(r:StudyRow)=>r.stance?stances[r.stance]:r.status==='preview'?'待�
     <div class="inline" v-if="!record">
       <StockPicker :model-value="code" label="流派研究公司" :stocks="stocks" :fallback-name="snapshot?.name"
         :disabled="working||busy" @update:model-value="selectCompany($event,date)"/>
-      <TradingDayPicker label="研究收盘日" :model-value="date" :dates="dates" :disabled="working||busy||loading"
+      <TradingDayPicker label="研究收盘日" :model-value="date" :dates="snapshot?.dates||[]" :disabled="working||busy||loading"
         @update:model-value="selectCompany(code,$event)"/>
       <small v-if="loading">读取当时可见的资料…</small>
       <small v-else-if="snapshot">本地财务依据 {{cards.length}} 项</small>
@@ -217,7 +218,12 @@ const status=(r:StudyRow)=>r.stance?stances[r.stance]:r.status==='preview'?'待�
       </button>
     </div>
   </section>
-  <div v-if="error" class="notice" role="alert">{{error}} <button v-if="!snapshot&&!record" @click="readCards()">重新读取</button></div>
+  <div v-if="error" class="notice" role="alert">{{error}}
+    <template v-if="!snapshot&&!record">
+      <button @click="readCards()">重新读取</button>
+      <button v-if="date" @click="selectCompany(code,'')">读取本版最新交易日</button>
+    </template>
+  </div>
   <LensReport v-if="record?.arguments" ref="report" :key="record.id" :study="record" :linked="rows.filter(r=>r.parent_id===record?.id)" @saved="saved" @back="next(false)" @challenge="next(true)" @parent="open"/>
   <section v-else-if="record&&preview" class="panel stack preview">
     <div class="edge">

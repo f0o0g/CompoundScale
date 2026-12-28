@@ -9,7 +9,7 @@ export interface FinancialCard {
   id:string;title:string;body:string;source:string;pub:string;period:string;tags:string[]
 }
 export interface EvidenceSet {
-  code:string;name:string;date:string;release_id:string;cards:FinancialCard[]
+  code:string;name:string;date:string;dates:string[];release_id:string;cards:FinancialCard[]
 }
 export interface Argument {
   side:'support'|'against'|'unknown';point:string;evidence_id:string;quote:string;verify:string

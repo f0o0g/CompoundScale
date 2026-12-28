@@ -89,6 +89,16 @@ bool Market::member(const json& c,const std::string& day)const{
     const auto* roster=roster_for(data,day);
     return active(c,day)&&(!roster||matches(c,*roster));
 }
+json Market::member_dates(const std::string& code)const{
+    // Research accepts sessions inside the listing even when the price is
+    // unavailable. Apply the same membership test as a dated request.
+    auto available=json::array();
+    for(const auto& c:data.at("securities"))if(c.at("code")==code){
+        for(const auto& day:dates)if(member(c,day))available.push_back(day);
+        break;
+    }
+    return available;
+}
 // An exchange listing date alone is not evidence that we covered that
 // security in a past screen. Include gaps (e.g. suspensions) inside coverage.
 static bool covered(const json& c,const std::string& day,const std::string& latest,const json* roster){

@@ -7,8 +7,8 @@ import IndustryArchive from './IndustryArchive.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
 import {downloadNote} from './downloadNote'
 
-const props=defineProps<{code:string;date:string}>()
-const emit=defineEmits<{value:[prediction:IndustryAnchor];skill:[code:string,date:string,year:number,quarters:number,mode:number]}>()
+const props=defineProps<{code:string;date:string;release:string}>()
+const emit=defineEmits<{value:[prediction:IndustryAnchor];skill:[code:string,date:string,year:number,quarters:number,mode:number,release:string]}>()
 const ctx=ref<IndustryContext>(),code=ref('600900'),mode=ref(0),year=ref(new Date().getFullYear()),quarters=ref(3)
 const entries=ref<Record<string,Entry>>({}),source=ref(''),confirmed=ref(false),example=ref(false)
 const shockA=ref(10),shockB=ref(5),advice=ref<IndustryAdvice>(),runId=ref('')
@@ -87,12 +87,12 @@ function seed(sample=false,run?:IndustryAdvice,v?:IndustryVersion){
   clean.value=stamp.value
 }
 let fetching=0,listing=0,sequence=0,timer=0
-async function load(symbol:string,date:string,run?:IndustryAdvice,v?:IndustryVersion){
+async function load(symbol:string,date:string,release:string,run?:IndustryAdvice,v?:IndustryVersion){
   const id=++fetching
   busy.value=true;error.value='';archive.value=false
   if(!ctx.value)code.value=symbol
   try{
-    const data=await api<IndustryContext>('/industry/context?'+params({code:symbol,date,release_id:v?.release_id||''}))
+    const data=await api<IndustryContext>('/industry/context?'+params({code:symbol,date,release_id:release}))
     if(id!==fetching)return
     ctx.value=data;code.value=symbol
     const month=Number(data.date.slice(5,7))
@@ -104,19 +104,19 @@ async function load(symbol:string,date:string,run?:IndustryAdvice,v?:IndustryVer
   }catch(e){if(id===fetching)error.value=errorText(e)}
   finally{if(id===fetching)busy.value=false}
 }
-function selectCompany(symbol:string,date:string,run?:IndustryAdvice){
+function selectCompany(symbol:string,date:string,release:string,run?:IndustryAdvice){
   if(!companyNames[symbol]||!discard())return false
-  void load(symbol,date,run)
+  void load(symbol,date,release,run)
   return true
 }
 defineExpose({selectCompany,canLeave:discard})
-onMounted(()=>void load(companyNames[props.code]?props.code:'600900',props.date))
+onMounted(()=>void load(companyNames[props.code]?props.code:'600900',props.date,props.release))
 onUnmounted(()=>{window.clearTimeout(timer);sequence++;fetching++;listing++})
 function change(e:Event,key:'code'|'year'|'quarters'){
   const el=e.target as HTMLSelectElement,value=el.value
   el.value=String({code:code.value,year:year.value,quarters:quarters.value}[key])
   if(!discard())return
-  if(key==='code')void load(value,ctx.value?.date||'')
+  if(key==='code')void load(value,ctx.value?.date||'',ctx.value?.release_id||props.release)
   else{
     if(key==='year'){
       year.value=Number(value)
@@ -163,7 +163,7 @@ function review(){
   archive.value=!archive.value
   if(archive.value)void refresh()
 }
-function restore(v:IndustryVersion){if(discard())void load(v.code,v.date,undefined,v)}
+function restore(v:IndustryVersion){if(discard())void load(v.code,v.date,v.release_id,undefined,v)}
 async function save(){
   if(!ctx.value||!result.value||example.value||cashIncomplete.value||!confirmed.value||pending.value||saving.value||!source.value.trim())return
   saving.value=true;error.value=''
@@ -231,7 +231,7 @@ function download(){
     <template v-if="!archive&&ctx">
       <div class="controls">
         <TradingDayPicker label="资料截止日 · 收盘" show-label :model-value="ctx.date" :dates="ctx.dates"
-          :disabled="busy||saving" @update:model-value="selectCompany(code,$event)"/>
+          :disabled="busy||saving" @update:model-value="selectCompany(code,$event,ctx.release_id)"/>
         <label>财年<select aria-label="财年" :value="year" @change="change($event,'year')">
           <option v-for="n in Number(ctx.date.slice(0,4))-1989" :key="n" :value="Number(ctx.date.slice(0,4))+1-n">{{Number(ctx.date.slice(0,4))+1-n}}</option>
         </select></label>
@@ -243,18 +243,18 @@ function download(){
         </div></div>
       </div>
       <p v-if="example" class="notice" role="status">{{advice?'模拟研究':'教学示例'}}使用虚构数据，仅供试算。恢复季报数据后可填写正式预测。</p>
-      <p v-else-if="original" class="muted">已载入 {{original.year}} 年 v{{original.version}} 的原批次与假设。修改后保存将新增版本。<button class="text" @click="discard()&&load(code,'')">使用最新批次</button></p>
+      <p v-else-if="original" class="muted">已载入 {{original.year}} 年 v{{original.version}} 的原批次与假设。修改后保存将新增版本。<button class="text" @click="discard()&&load(code,'','')">使用最新批次</button></p>
       <p v-else-if="period>ctx.date" class="notice">累计期间尚未结束，请调整报告期或截止日。</p>
       <div v-else class="edge">
         <p v-if="fact" class="muted">{{period}} 累计实绩 · {{fact.pub.slice(0,10)}} 披露或修订
           <a v-if="/^https:\/\//i.test(fact.source)" :href="fact.source" target="_blank" rel="noopener noreferrer">核对原表 ↗</a>
         </p>
         <p v-else class="warn">截止日未收录这期可见实绩，请核实当时已披露的资料后手填。</p>
-        <button class="text" @click="emit('skill',code,ctx.date,year,quarters,mode)">用资料与 Skill 辅助填表 →</button>
+        <button class="text" @click="emit('skill',code,ctx.date,year,quarters,mode,ctx.release_id)">用资料与 Skill 辅助填表 →</button>
       </div>
     </template>
   </section>
-  <div v-if="error" role="alert" class="notice">{{error}} <button @click="discard()&&load(code,'')">读取最新批次</button></div>
+  <div v-if="error" role="alert" class="notice">{{error}} <button @click="discard()&&load(code,'','')">读取最新批次</button></div>
   <p v-if="busy" class="muted" role="status">正在读取可见财报…</p>
   <template v-else-if="archive">
     <p v-if="archiveError" class="notice">{{archiveError}}</p>

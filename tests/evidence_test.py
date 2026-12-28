@@ -181,6 +181,41 @@ class Evidence(unittest.TestCase):
         for key in ("filings", "shares", "dividends", "dividend_reviews"):
             self.assertEqual(latest[key], old["securities"][0][key])
 
+    def test_checked_payout_keeps_custom_id_across_daily_and_backfill(self):
+        manual = dict(self.event, id="annual-2024")
+        self.write(dividends=[manual], dividend_reviews=[dict(self.review, ids=[manual["id"]])])
+        evidence.supplement(self.base, self.output, self.path)
+        old = previous_batch(self.output)
+        stock = old["securities"][0]
+        payout = dict(REPORT_DATE="2024-12-31", NOTICE_DATE="2025-05-06", EX_DIVIDEND_DATE=manual["ex"],
+                      PRETAX_BONUS_RMB=1.2, ASSIGN_PROGRESS="实施分配")
+        tables = {k: {} for k in (INCOME, BALANCE, CAPITAL, FLOW)}
+        tables[BONUS] = {self.code: [payout]}
+        fresh = dict(self.stock, quotes=[dict(date="2025-11-03", close=10)])
+        assemble([fresh], "2025-11-03", old, tables, {})
+        historical = dict(stock)
+        history._statements(historical, tables, 2021, self.asof)
+        for row in (fresh, historical):
+            self.assertEqual(row["dividends"], stock["dividends"])
+            self.assertEqual(row["dividend_reviews"], stock["dividend_reviews"])
+            self.assertEqual(row["dividend_aliases"], {self.event["id"]: manual["id"]})
+
+        # The next snapshot can contain only a revised notice, without the
+        # original date or rate that established the report-period link.
+        tables[BONUS][self.code] = [dict(payout, NOTICE_DATE="2025-05-07", PRETAX_BONUS_RMB=2,
+                                         EX_DIVIDEND_DATE="2025-05-13")]
+        updated = dict(self.stock, quotes=[dict(date="2025-11-04", close=10)])
+        assemble([updated], "2025-11-04", dict(old, securities=[fresh]), tables, {})
+        self.assertEqual([(d["id"], d["per_ten"]) for d in updated["dividends"]],
+                         [(manual["id"], 1.2), (manual["id"], 2)])
+        self.assertNotIn("verified", updated["dividends"][-1])
+        self.assertNotIn("cash_a", updated["dividends"][-1])
+
+        # A later manual correction must use the reviewed ID, not its alias.
+        self.stock.update(fresh)
+        archive(self.base, self.batch)
+        self.refuse(dividends=[dict(self.event, per_ten=2, cash_a=1980, pub="2025-05-08")])
+
     def test_history_manifest_preserves_originals(self):
         self.write(filings=[self.filing])
         evidence.supplement(self.base, self.output, self.path)

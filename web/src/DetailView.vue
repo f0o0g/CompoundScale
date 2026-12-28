@@ -6,12 +6,18 @@ import DisclosureHistory from './DisclosureHistory.vue'
 import Liquidity from './Liquidity.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
 const props=defineProps<{code:string;initialDate:string;initialView:View;basis:Basis;initialMetric?:Key;release?:string;watched?:boolean;fromPortfolio:boolean;saving:boolean}>()
-const emit=defineEmits<{back:[];research:[date:string,stats?:boolean];valuation:[date:string];favorite:[];rules:[]}>()
+const emit=defineEmits<{back:[];research:[stats?:boolean];valuation:[];favorite:[];rules:[]}>()
 const date=ref(props.initialDate),view=ref(props.initialView),detail=ref<Detail>(),error=ref(''),busy=ref(false)
+const context=computed(()=>{
+ const row=detail.value
+ if(!row||busy.value||error.value||row.code!==props.code)return
+ return {code:row.code,date:row.date,release:row.release_id}
+})
+defineExpose({context})
 const pages={summary:'估值概览',financials:'十年财务',disclosures:'披露核验',liquidity:'偿债压力',forecast:'买入价与反向估值'} as const
 const page=ref<keyof typeof pages>('summary'),openedLiquidity=ref(false)
 function switchPage(next:keyof typeof pages){
-  if(next==='forecast'){if(detail.value)emit('valuation',detail.value.date);return}
+  if(next==='forecast'){if(context.value)emit('valuation');return}
   if(next==='liquidity')openedLiquidity.value=true
   page.value=next
 }
@@ -64,8 +70,8 @@ function safeLink(value:string){return /^https?:\/\/\S+$/i.test(value)}
         <button v-if="watched" @click="$emit('rules')">设置提醒</button>
         <TradingDayPicker v-model="date" label="个股交易日" :dates="detail.dates||[detail.date]" :disabled="busy"/>
         <select v-model="view" aria-label="个股估值视角"><option value="a">A 股视角</option><option value="whole">公司整体</option></select>
-        <button @click="$emit('research',detail.date,true)">个股统计</button>
-        <button class="primary" @click="$emit('research',detail.date)">发起研究<Ico name="arrow"/></button>
+        <button @click="$emit('research',true)">个股统计</button>
+        <button class="primary" @click="$emit('research')">发起研究<Ico name="arrow"/></button>
       </div>
     </div>
     <div class="toggle pages" role="group" aria-label="个股研究">

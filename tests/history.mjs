@@ -149,6 +149,36 @@ try{
   assert.deepEqual(detail.history.map(q=>q.close),[8,9,10,11])
   assert.equal(detail.history[0].pe,80)
   assert.equal(detail.history[0].dps_yield,2.5)
+  // Research launched from a saved screen must stay on its historical release.
+  // The newer batch added prices for start and a later trading day.
+  const release_id=first.release_id
+  const stats='/research/statistics',code='600000'
+  const info=await api(stats+'?code='+code+'&release_id='+release_id)
+  assert.equal(info.release_id,release_id)
+  assert.equal(info.dates.at(-1),end)
+  assert.equal((await api(stats+'?code='+code)).dates.at(-1),day)
+  const priorFacts=await api('/research/evidence?code='+code+'&date='+start+'&release_id='+release_id)
+  assert.equal(priorFacts.release_id,release_id)
+  assert.deepEqual(priorFacts.dates,info.dates)
+  const form=new FormData()
+  form.append('file',new Blob(['600000 营业收入 123 亿元']),'sample.txt')
+  const upload=await fetch(url+'/documents',{method:'POST',body:form,headers:{Cookie:cookie}})
+  assert.equal(upload.status,200)
+  const extract={action:'extract',code,source:'report',date:start,period:'2024-12-31',unit:'元',id:(await upload.json()).id}
+  const oldDraft=await api(stats,{...extract,release_id})
+  assert.equal(oldDraft.release_id,release_id)
+  assert.equal(oldDraft.price,null)
+  await api(stats,{...extract,release_id:'missing'},422)
+  assert.equal((await api(stats+'?code='+code)).draft.id,oldDraft.id)
+  const newDraft=await api(stats,extract)
+  assert.equal(newDraft.release_id,latest.release_id)
+  assert.equal(newDraft.price,8)
+  const study={code:'600900',cutoff:end,year:2025,quarters:3,skill_id:'hydro',industry_mode:0,release_id}
+  const linked=await api('/research',study)
+  assert.equal(linked.release_id,release_id)
+  assert.equal((await api('/research/'+linked.id)).release_id,release_id)
+  await api('/research',{...study,cutoff:day},422)
+  await api('/research',{...study,release_id:'missing'},422)
   const currentManifest=snapshot(latest.release_id)
   assert.equal(currentManifest.quotes['2025-09'],initialManifest.quotes['2025-09'])
   assert.notEqual(currentManifest.quotes['2025-10'],initialManifest.quotes['2025-10'])

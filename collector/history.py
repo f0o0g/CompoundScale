@@ -190,9 +190,11 @@ def _statements(stock, tables, first, asof):
         stock["has_h"] = stock.get("has_h", False) or any(r.get("h") for r in stock["shares"])
     if code in tables.get(BONUS, {}):
         since = f"{first}-01-01"
-        checked = [d for d in stock["dividends"] if d.get("cash_a") is not None]
-        events = distributions(code, tables[BONUS][code], checked, stock["dividends"], since, asof,
-                               fill_only=True)
+        aliases = dict(stock.get("dividend_aliases", {}))
+        events = distributions(code, tables[BONUS][code], [], stock["dividends"], since, asof,
+                               fill_only=True, aliases=aliases)
+        if aliases:
+            stock["dividend_aliases"] = aliases
         stock["dividends"] = events
         stock["dps_since"] = min(stock.get("dps_since") or since, since)
         stock["dps_until"] = max(stock.get("dps_until") or asof, asof)

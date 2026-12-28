@@ -9,16 +9,16 @@ import {companyNames,routes,type IndustryAdvice,type IndustryAnchor} from './ind
 interface Skill{id:string;name:string;content:string;version:number;kind?:string}
 interface Preview {fingerprint:string;prompt:string;estimate:number;remaining:number;mode:string}
 type Inputs=Record<string,string|number|null>
-interface Run{id:string;code:string;year:number;quarters?:number;industry_mode?:number;cutoff:string;skill_id:string;status:string;analysis?:string;assumptions?:Inputs;inputs?:Inputs;source?:string;report?:string;version?:number;mode?:string;forecasts?:{version:number;report:string}[]}
-const props=defineProps<{stocks:Stock[];dates:string[];context:{code:string;date:string;seq:number;stats:boolean};session:Session;active:boolean;date:string}>()
+interface Run{id:string;code:string;year:number;quarters?:number;industry_mode?:number;release_id?:string;cutoff:string;skill_id:string;status:string;analysis?:string;assumptions?:Inputs;inputs?:Inputs;source?:string;report?:string;version?:number;mode?:string;forecasts?:{version:number;report:string}[]}
+const props=defineProps<{stocks:Stock[];release:string;context:{code:string;date:string;release:string;seq:number;stats:boolean};session:Session;active:boolean;date:string}>()
 defineEmits<{value:[prediction:IndustryAnchor]}>()
 const industry=ref<InstanceType<typeof Industry>>()
 const lab=ref<InstanceType<typeof LensLab>>(),lenses=ref<Lens[]>([])
 defineExpose({canLeave:()=>lab.value?.canLeave()!==false&&industry.value?.canLeave()!==false})
 const panel=ref(props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens')
 const statistics=ref<InstanceType<typeof StockStatistics>>()
-const dates=computed(()=>[...props.dates].sort().reverse())
-const industryMode=ref(-1)
+const initialRelease=computed(()=>props.context.release||props.release)
+const industryMode=ref(-1),industryRelease=ref('')
 const docs=ref<Doc[]>([]),skills=ref<Skill[]>([]),runs=ref<Run[]>([]),run=ref<Run>(),budget=ref<Budget>()
 const mode=ref('mock'),notes=ref(''),preview=ref<Preview>(),confirmSend=ref(false),confirmCalc=ref(false)
 const selected=reactive<Record<string,number[]>>({}),full=reactive<Record<string,boolean>>({})
@@ -60,7 +60,7 @@ function fresh(){
  code.value=props.context.code||props.stocks[0]?.code||''
  cutoff.value=props.context.date||props.date||new Date().toISOString().slice(0,10)
  year.value=Number(cutoff.value.slice(0,4))
- industryMode.value=-1
+ industryMode.value=-1;industryRelease.value=''
  skill.value=preferredSkill()
 }
 function preferredSkill(){
@@ -72,25 +72,32 @@ const symbols=computed(()=>{
  return props.stocks.filter(s=>!q||s.code.includes(q)||s.name.toLowerCase().includes(q)).slice(0,40)
 })
 watch(code,()=>{if(!run.value&&['hydro','aluminum','earnings',''].includes(skill.value))skill.value=preferredSkill()})
-watch(()=>props.context.seq,()=>{
-  if(props.context.stats){
-    statistics.value?.selectStock(props.context.code,props.context.date)
-    panel.value='stats';return
+// Each tool stays mounted to preserve its edits. Apply a new detail selection
+// once per tool, when it is opened, including transfers to an already open lab.
+const applied={stats:props.context.seq,industry:props.context.seq,lens:props.context.seq}
+function choosePanel(next:'stats'|'industry'|'lens'|'skill'){
+  const entry=props.context
+  if(next!=='skill'&&entry.code&&entry.seq!==applied[next]){
+    if(next==='stats'&&statistics.value?.selectStock(entry.code,entry.date,entry.release)===false)return
+    if(next==='industry'&&companyNames[entry.code]&&industry.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
+    if(next==='lens'&&lab.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
+    applied[next]=entry.seq
   }
-  if(companyNames[props.context.code]){
-    if(industry.value?.selectCompany(props.context.code,props.context.date)!==false)panel.value='industry'
-  }else if(lab.value?.selectCompany(props.context.code,props.context.date)!==false)panel.value='lens'
-})
+  panel.value=next
+}
+watch(()=>props.context.seq,()=>choosePanel(props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens'))
 function transfer(){
   if(!run.value||run.value.industry_mode==null)return
   const r=run.value
-  if(industry.value?.selectCompany(r.code,r.cutoff,r as IndustryAdvice))panel.value='industry'
+  if(industry.value?.selectCompany(r.code,r.cutoff,r.release_id||'',r as IndustryAdvice)){
+    applied.industry=props.context.seq;panel.value='industry'
+  }
 }
-function assist(symbol:string,day:string,fy:number,q:number,path:number){
+function assist(symbol:string,day:string,fy:number,q:number,path:number,release:string){
   if(busy.value)return
   if((preview.value||selections.value.length||notes.value)&&!window.confirm('开启新的研究将清空当前未发送的笔记和资料选区，继续吗？'))return
   fresh()
-  code.value=symbol;cutoff.value=day;year.value=fy;quarters.value=q;industryMode.value=path
+  code.value=symbol;cutoff.value=day;year.value=fy;quarters.value=q;industryMode.value=path;industryRelease.value=release
   skill.value=preferredSkill();panel.value='skill'
 }
 watch(()=>props.active,(active)=>{
@@ -126,13 +133,13 @@ async function showParts(d:Doc){if(d.parts)return;await act(async()=>{
 })}
 async function open(id:string){
  const r=await api<Run>('/research/'+id)
- industryMode.value=r.industry_mode??-1
+ industryMode.value=r.industry_mode??-1;industryRelease.value=r.release_id||''
  clearSelections();run.value=r;code.value=r.code;year.value=r.year;quarters.value=r.quarters??3;cutoff.value=r.cutoff;skill.value=r.skill_id
  inputs.value={...(r.inputs||r.assumptions||{})};source.value=r.source||'';confirmCalc.value=false
 }
 function create(){void act(async()=>{
  const r=await api<Run>('/research','POST',{code:code.value,year:year.value,quarters:quarters.value,cutoff:cutoff.value,skill_id:skill.value,
-   ...(companyNames[code.value]&&industryMode.value>=0?{industry_mode:industryMode.value}:{})})
+   ...(companyNames[code.value]&&industryMode.value>=0?{industry_mode:industryMode.value,release_id:industryRelease.value}:{})})
  await open(r.id);await update()
 })}
 function removeDraft(){
@@ -166,19 +173,19 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
 <template>
 <div class="titlebar"><div><h1>研究工作台</h1><p class="muted">{{panel==='lens'?'从不同视角核对投资理由，记录判断与分歧':panel==='industry'?'从累计实绩推算全年收入与盈利':'按需选择资料，确认假设后在本地计算'}}</p></div>
  <div class="toggle research-tabs" role="group" aria-label="研究工具">
-   <button :aria-pressed="panel==='lens'" @click="panel='lens'">流派研究</button>
-   <button :aria-pressed="panel==='industry'" @click="panel='industry'">行业预测</button>
-   <button :aria-pressed="panel==='skill'" @click="panel='skill'">资料与 Skill</button>
-   <button :aria-pressed="panel==='stats'" @click="panel='stats'">个股统计</button>
+   <button :aria-pressed="panel==='lens'" @click="choosePanel('lens')">流派研究</button>
+   <button :aria-pressed="panel==='industry'" @click="choosePanel('industry')">行业预测</button>
+   <button :aria-pressed="panel==='skill'" @click="choosePanel('skill')">资料与 Skill</button>
+   <button :aria-pressed="panel==='stats'" @click="choosePanel('stats')">个股统计</button>
  </div>
 </div>
 <p v-if="error&&panel!=='skill'" class="notice" role="alert">{{error}}</p>
 <StockStatistics ref="statistics" v-show="panel==='stats'" :active="panel==='stats'&&props.active" :docs="docs" :stocks="props.stocks"
-  :code="props.context.code||code" :date="props.context.date||props.date" :dates="dates" @uploaded="addDocument"/>
-<LensLab ref="lab" v-show="panel==='lens'" :active="panel==='lens'&&props.active" :skills="lenses" :stocks="props.stocks" :dates="dates"
+  :code="props.context.code||code" :date="props.context.date||props.date" :release="initialRelease" @uploaded="addDocument"/>
+<LensLab ref="lab" v-show="panel==='lens'" :active="panel==='lens'&&props.active" :skills="lenses" :stocks="props.stocks" :release="initialRelease"
   :session="props.session" :busy="busy" :budget="budget" :docs="docs" :code="props.context.code" :date="props.context.date||props.date"
   @load-doc="showParts" @upload="upload($event,false)" @refresh="act(update)" @added="lenses.push($event)"/>
-<Industry ref="industry" v-show="panel==='industry'" :code="props.context.code" :date="props.context.date||props.date" @value="$emit('value',$event)" @skill="assist"/>
+<Industry ref="industry" v-show="panel==='industry'" :code="props.context.code" :date="props.context.date||props.date" :release="initialRelease" @value="$emit('value',$event)" @skill="assist"/>
 <fieldset v-show="panel==='skill'" class="stack" :disabled="busy">
  <div class="edge"><small>本月可用 ¥ {{num(budget?.remaining,4)}}</small><button :disabled="busy" @click="fresh"><Ico name="plus"/>新建研究</button></div>
  <p v-if="error" role="alert" class="notice">{{error}}</p>

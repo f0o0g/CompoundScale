@@ -57,7 +57,8 @@ json research_evidence(const Market& market,const string& code,const string& dat
     if(!market.member(c,day))
         throw std::invalid_argument("所选交易日不在该证券上市区间内");
 
-    json out={{"code",code},{"name",c.at("name")},{"date",day},{"release_id",market.version},{"cards",json::array()}};
+    json out={{"code",code},{"name",c.at("name")},{"date",day},{"release_id",market.version},
+              {"dates",market.member_dates(code)},{"cards",json::array()}};
     auto& cards=out.at("cards");
     auto card=[&](const char* id,const char* title,const string& body,const string& source,
                   const string& period,const string& pub,const json& tags) {

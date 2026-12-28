@@ -2,6 +2,7 @@
 from datetime import date
 import json
 from pathlib import Path
+import re
 from urllib.parse import urlencode
 
 from .__main__ import (ANNUAL, BASE, TABLES, PILOT, Downloads, accounts, annual_accounts,
@@ -158,9 +159,72 @@ def merge_versions(before, fresh, by, asof):
     return [history[k] for k in sorted(history)]
 
 
-def distributions(code, rows, checked, before, since, asof, *, fill_only=False):
+def _match_payouts(code, prior, checked, raw, aliases):
+    """Bind vendor report periods to a unique independently reviewed event."""
+    def signature(event):
+        return event["year"], event["ex"], event.get("per_ten")
+
+    def notice(event):
+        return signature(event), event["pub"][:10]
+
+    # A manually supplied ID also owns all its revisions and cancellations.
+    # Do not introduce a second copy via the pilot's code/notice-date IDs.
+    manual = {notice(e) for e in prior if e.get("verified") and "per_ten" in e}
+    checked = [e for e in checked if notice(e) not in manual]
+    reviewed = [e for e in prior if e.get("verified") or e.get("cash_a") is not None] + checked
+    if not reviewed:
+        return prior, checked, raw
+
+    is_period = re.compile(code + r"-period-\d{4}-\d{2}-\d{2}").fullmatch
+    ids = {e["id"] for e in reviewed}
+    known = {}
+    for event in reviewed:
+        # A known vendor ID already identifies one specific report period.
+        if not is_period(event["id"]) and "per_ten" in event:
+            if known.setdefault(notice(event), event["id"]) != event["id"]:
+                raise ValueError(f"{code} 同一已核派息对应多个事件编号")
+
+    # Include previously published vendor copies so a later refresh also
+    # repairs the duplicate in a new batch without touching old releases.
+    candidates = [e for e in [*prior, *raw.values()] if is_period(e["id"]) and e["id"] not in ids]
+    for event in candidates:
+        target = known.get(notice(event))
+        if target and aliases.setdefault(event["id"], target) != target:
+            raise ValueError(f"{code} 派息原件与报告期对应不唯一，请核对事件编号")
+    if len(set(aliases.values())) != len(aliases):
+        raise ValueError(f"{code} 多个报告期对应同一已核派息，请核对事件编号")
+    # The first vendor snapshot may already contain only a correction.
+    # A shared notice or ex-date is a reason to review, not proof of identity.
+    unresolved = [(sig, pub) for (sig, pub), key in known.items() if key not in aliases.values()]
+    for event in candidates:
+        if event["id"] in aliases:
+            continue
+        for sig, pub in unresolved:
+            if signature(event) == sig:
+                raise ValueError(f"{code} 派息日期和金额与原件一致但公告日不符，请核对事件编号")
+            year, ex, _ = sig
+            if event["year"] == year and (event["ex"] == ex or event["pub"][:10] == pub):
+                raise ValueError(f"{code} 派息可能为已核原件的更正，请核对事件编号")
+
+    reviewed_days = {(e["id"], e["pub"][:10]) for e in reviewed}
+
+    def resolve(events):
+        for event in events:
+            key = event["id"]
+            target = aliases.get(key, key)
+            if target != key and (target not in ids or key in ids):
+                raise ValueError(f"{code} 派息事件编号映射冲突")
+            # Keep the verified notice with its exact publication time.
+            if (target, event["pub"][:10]) in reviewed_days and not (
+                    event.get("verified") or event.get("cash_a") is not None):
+                continue
+            yield event if target == key else dict(event, id=target)
+
+    return list(resolve(prior)), checked, {(e["id"], e["pub"]): e for e in resolve(raw.values())}
+
+
+def distributions(code, rows, checked, before, since, asof, *, fill_only=False, aliases=None):
     """A vendor's total shares are not evidence of the dividend-paying base."""
-    known = {(r["ex"], r["year"], r["per_ten"]) for r in checked if "per_ten" in r}
     def identity(report):
         # This table identifies a distribution by its full report period.
         # The ex-date and the amount can both change in a later notice.
@@ -173,8 +237,8 @@ def distributions(code, rows, checked, before, since, asof, *, fill_only=False):
         if not event.get("verified") and len(key) == 28 and key.startswith(code + "-") and key[17] == "-":
             event = dict(event, id=identity(day(key[7:17])))
         prior.append(event)
-    previous_ids = {r["id"] for r in prior}
-    verified_ids = set()
+    links = dict(aliases or {})
+    previous_ids = {r["id"] for r in prior} | links.keys()
     raw = {}
     for row in rows:
         amount = row["PRETAX_BONUS_RMB"]
@@ -190,9 +254,6 @@ def distributions(code, rows, checked, before, since, asof, *, fill_only=False):
         key = identity(report)
         if pub > asof or (ex > asof and key not in previous_ids):
             continue
-        if (ex, year, amount) in known:
-            verified_ids.add(key)
-            continue
         if pub >= ex or report > ex:
             raise ValueError(f"{code} 除息日和公告日期顺序异常")
         item = dict(id=key, ex=ex, pub=pub, year=year, per_ten=amount,
@@ -200,18 +261,16 @@ def distributions(code, rows, checked, before, since, asof, *, fill_only=False):
         if (key, pub) in raw and raw[key, pub] != item:
             raise ValueError(f"{code} 派息事件冲突")
         raw[key, pub] = item
-    protected = {e["id"] for e in prior if e.get("verified")}
-    prior = [event for event in prior if event["id"] in protected or (
-             event["id"] not in verified_ids and
-             not (event["ex"] >= since and (event["ex"], event["year"], event.get("per_ten")) in known))]
-    if any(key in verified_ids for key, _ in raw):
-        raise ValueError(f"{code} 同一报告期的已核实派息与更新记录冲突")
+    prior, checked, raw = _match_payouts(code, prior, checked, raw, links)
     if fill_only:
         # Backfill requests can predate a concurrently completed daily refresh.
         # Only the daily feed can date a silent replacement as a new revision.
         for event in prior:
             raw.pop((event["id"], event["pub"]), None)
-    return merge_versions(prior, [*checked, *raw.values()], "id", asof)
+    result = merge_versions(prior, [*checked, *raw.values()], "id", asof)
+    if aliases is not None:
+        aliases.update(links)
+    return result
 
 
 def share_records(rows, code, asof):
@@ -272,8 +331,11 @@ def assemble(stocks, asof, previous, tables, pilot_bonus):
         annual = {key: {code: tables[key].get(code, [])} for key in ANNUAL}
         s["financials"] = annual_accounts(annual, code, asof, prev.get("financials", []))
         s["cash_notes"] = [n for n in notes.get(code, []) if n["pub"] <= asof]
+        aliases = dict(prev.get("dividend_aliases", {}))
         s["dividends"] = distributions(code, tables[BONUS].get(code, []), checked,
-                                        prev.get("dividends", []), dps_start, asof)
+                                        prev.get("dividends", []), dps_start, asof, aliases=aliases)
+        if aliases:
+            s["dividend_aliases"] = aliases
         s["dividend_since"], s["dividend_until"] = since, until
         s["dps_since"] = min(prev.get("dps_since") or dps_start, dps_start)
         s["dps_until"] = asof

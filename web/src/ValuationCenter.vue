@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
+import {onMounted,ref} from 'vue'
 import {api,errorText,num,params,type Screen,type Detail} from './api'
 import type {Plan} from './forecast'
 import Forecast from './Forecast.vue'
@@ -8,13 +8,13 @@ import TradingDayPicker from './TradingDayPicker.vue'
 
 import type {IndustryAnchor} from './industry'
 const anchor=ref<IndustryAnchor>()
-const props=defineProps<{initial:{code:string;date:string;anchor?:IndustryAnchor;release?:string};release?:string;returnTo:string}>()
+const props=defineProps<{initial:{code:string;date:string;anchor?:IndustryAnchor;release?:string};latestRelease?:string;returnTo:string}>()
 defineEmits<{back:[];alert:[plan:Plan]}>()
 const screen=ref<Screen>(),stock=ref<Detail>(),replay=ref<Plan>(),editor=ref<InstanceType<typeof Forecast>>()
 const busy=ref(false),error=ref(''),generation=ref(0)
 let request=0
 function canLeave(){return editor.value?.canLeave()??true}
-async function load(code:string,date:string,version=props.release,plan?:Plan,prediction?:IndustryAnchor){
+async function load(code:string,date:string,version?:string,plan?:Plan,prediction?:IndustryAnchor){
   const id=++request
   busy.value=true
   error.value=''
@@ -34,13 +34,13 @@ async function load(code:string,date:string,version=props.release,plan?:Plan,pre
   }catch(e){if(id===request)error.value=errorText(e)}
   finally{if(id===request)busy.value=false}
 }
-function selectCompany(code:string,date:string,version=props.release,plan?:Plan,prediction?:IndustryAnchor){
+function selectCompany(code:string,date:string,version?:string,plan?:Plan,prediction?:IndustryAnchor){
   if(!plan&&!prediction&&stock.value&&stock.value.code===code&&date===stock.value.date&&version===stock.value.release_id)return true
   if(!canLeave())return false
   void load(code,date,version,plan,prediction)
   return true
 }
-defineExpose({canLeave,selectCompany,stockCode:computed(()=>stock.value?.code)})
+defineExpose({canLeave,selectCompany})
 onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.release||props.initial.release,undefined,props.initial.anchor))
 </script>
 
@@ -56,7 +56,7 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
           @update:model-value="selectCompany($event,stock.date,stock.release_id)"/>
         <TradingDayPicker label="估值交易日" :model-value="stock.date" :dates="stock.dates" :disabled="busy"
           @update:model-value="selectCompany(stock.code,$event,stock.release_id)"/>
-        <button v-if="stock.date!==screen.dates.at(-1)||release!==stock.release_id" :disabled="busy" @click="selectCompany(stock.code,'')">回到最新</button>
+        <button v-if="stock.date!==screen.dates.at(-1)||latestRelease!==stock.release_id" :disabled="busy" @click="selectCompany(stock.code,'')">回到最新</button>
       </div>
     </div>
     <div v-if="error" class="notice" role="alert">{{error}} <button class="text" @click="selectCompany(stock?.code||'','')">读取最新交易日</button></div>

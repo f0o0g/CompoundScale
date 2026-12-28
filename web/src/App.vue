@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,watch,onMounted,onUnmounted,nextTick} from 'vue'
+import {computed,ref,onMounted,onUnmounted,nextTick} from 'vue'
 import {api,params,errorText,type Session,type Screen,type ScreenSummary,type Job,type View,type Basis,type Key} from './api'
 import {jobAlert,jobLabel} from './daily'
 import Screener from './Screener.vue'
@@ -25,11 +25,13 @@ function notify(message:string,symbol=''){
   toastTimer=window.setTimeout(()=>toast.value='',5200)
 }
 const center=ref<InstanceType<typeof ValuationCenter>>()
+const detailPanel=ref<InstanceType<typeof DetailView>>()
 const managing=ref(false),unsaved=ref(false)
 function leaveEditor(){return !unsaved.value||window.confirm('笔记有未保存的修改。确定放弃并离开吗？')}
 const session=ref<Session>(),tab=ref('screen'),username=ref('owner'),password=ref(''),authError=ref(''),checking=ref(true),signing=ref(false)
 const data=ref<Screen>(),date=ref(''),basis=ref<Basis>('rolling'),view=ref<View>('a'),universe=ref('all'),code=ref('')
-const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false),research=ref({code:'',date:'',seq:0,stats:false})
+const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false)
+const research=ref({code:'',date:'',release:'',seq:0,stats:false})
 const revision=ref(0)
 const jobError=ref(''),updateNotice=computed(()=>jobAlert(job.value))
 const newRelease=computed(()=>!!data.value&&!!job.value.current_release_id&&data.value.release_id!==job.value.current_release_id)
@@ -37,18 +39,20 @@ const openedResearch=ref(false)
 const openedCoverage=ref(false)
 const researchPanel=ref<InstanceType<typeof Research>>()
 let request=0,scrollPosition=0,poll:number|undefined
-let jobSerial=0,submitting=false,manualJob=false,lastSelection=''
+let jobSerial=0,submitting=false,manualJob=false
+type ScreenQuery=Pick<ScreenSummary,'date'|'basis'|'view'|'universe'|'release_id'>
+let failedQuery:ScreenQuery|undefined
 function clear(){
   toast.value='';detailSource.value=undefined;window.clearTimeout(toastTimer)
   managing.value=false;unsaved.value=false
   openedResearch.value=false
   openedCoverage.value=false
   valuation.value=undefined
-  ++request;++jobSerial;submitting=false;manualJob=false;lastSelection='';jobError.value=''
+  ++request;++jobSerial;submitting=false;manualJob=false;failedQuery=undefined;jobError.value=''
   window.clearTimeout(poll)
   session.value=undefined;code.value='';tab.value='screen';date.value='';basis.value='rolling';view.value='a';universe.value='all'
   error.value='';password.value='';data.value=undefined;job.value={status:'idle'};refreshing.value=false
-  research.value={code:'',date:'',seq:0,stats:false}
+  research.value={code:'',date:'',release:'',seq:0,stats:false}
 }
 function expired(){clear();authError.value='登录已过期，请重新登录。'}
 async function auth(login=false){
@@ -64,19 +68,31 @@ async function logout(){
   if(!leaveEditor()||center.value?.canLeave()===false||researchPanel.value?.canLeave()===false||portfolio.value?.canLeave()===false)return
   try{await api('/session','DELETE');clear()}catch(e){error.value=errorText(e)}
 }
-async function load(){
+function applyScreen(query:ScreenQuery,result:Screen){
+  if((query.release_id&&result.release_id!==query.release_id)||(query.date&&result.date!==query.date))
+    throw new Error('行情版本或日期不匹配，已保留当前筛选。')
+  date.value=query.date;basis.value=query.basis;view.value=query.view;universe.value=query.universe
+  data.value=result;failedQuery=undefined;error.value=''
+}
+async function load(change:Partial<ScreenQuery>={}){
   if(!session.value)return
   const id=++request
+  const day=change.date??date.value
+  const query={date:day,basis:basis.value,view:view.value,universe:universe.value,
+    release_id:day?data.value?.release_id||'':'',...change}
   error.value='';busy.value=true
   try{
-    const result=await api<Screen>('/screens?'+params({date:date.value,basis:basis.value,view:view.value,universe:universe.value,
-      release_id:date.value?data.value?.release_id||'':''}))
-    if(id===request){data.value=result;lastSelection=selection()}
-  }catch(e){if(id===request){error.value=errorText(e);if(lastSelection!==selection())data.value=undefined}}
+    const result=await api<Screen>('/screens?'+params(query))
+    if(id!==request)return
+    applyScreen(query,result)
+    if(!query.release_id&&newRelease.value)void checkJob()
+  }catch(e){
+    // Keep the confirmed controls and filters mounted. Retry the exact lookup,
+    // even when another release has been published since the failure.
+    if(id===request){failedQuery=query;error.value=errorText(e)}
+  }
   finally{if(id===request)busy.value=false}
 }
-function selection(){return [date.value,basis.value,view.value,universe.value].join('/')}
-watch([date,basis,view,universe],()=>{if(!data.value||selection()!==lastSelection)void load()})
 async function replayScreen(saved:ScreenSummary){
   if(!session.value||busy.value||code.value)throw new Error('当前筛选页已切换，请重新打开记录。')
   const id=++request
@@ -85,17 +101,11 @@ async function replayScreen(saved:ScreenSummary){
     const query=params({date:saved.date,basis:saved.basis,view:saved.view,universe:saved.universe,release_id:saved.release_id})
     const result=await api<Screen>('/screens?'+query)
     if(id!==request||code.value)throw new Error('当前筛选页已切换，请重新打开记录。')
-    if(result.release_id!==saved.release_id||result.date!==saved.date)
-      throw new Error('行情版本或日期不匹配，已保留当前筛选。可导出原始记录核对。')
-    date.value=saved.date;basis.value=saved.basis;view.value=saved.view;universe.value=saved.universe
-    data.value=result;lastSelection=selection();error.value=''
+    applyScreen(saved,result)
     await nextTick()
   }finally{if(id===request)busy.value=false}
 }
-function loadNewest(){
-  if(date.value)date.value=''
-  else void load()
-}
+function loadNewest(){void load({date:''})}
 async function checkJob(action:'status'|'refresh'|'retry'='status',jobId=''){
   if(!session.value||submitting)return
   const serial=++jobSerial
@@ -152,10 +162,13 @@ async function portfolioPage(page:'alerts'|'watch',symbol='',plan?:Plan){
   toast.value=''
   await go('portfolio')
 }
-async function go(next:string,admin=false,day=''){
+async function go(next:string,admin=false){
   if(!leaveEditor())return
-  if(next==='chart'&&(day||!valuation.value||tab.value==='screen'&&code.value&&center.value?.stockCode!==code.value)){
-    const target={code:code.value||data.value?.rows[0]?.code||'',date:day||detailSource.value?.date||data.value?.date||date.value,release:detailSource.value?.release}
+  const fromDetail=tab.value==='screen'&&!!code.value
+  if(next==='chart'&&(fromDetail||!valuation.value)){
+    const target=fromDetail?detailPanel.value?.context:{
+      code:data.value?.rows[0]?.code||'',date:data.value?.date||date.value,release:data.value?.release_id}
+    if(!target)return
     if(center.value){
       if(!center.value.selectCompany(target.code,target.date,target.release))return
     }else valuation.value=target
@@ -172,7 +185,12 @@ async function go(next:string,admin=false,day=''){
   else window.scrollTo(0,0)
   tab.value=next
 }
-function startResearch(d:string,stats=false){research.value={code:code.value,date:d,seq:research.value.seq+1,stats};void go('book')}
+function startResearch(stats=false){
+  const context=detailPanel.value?.context
+  if(!context)return
+  research.value={...context,seq:research.value.seq+1,stats}
+  void go('book')
+}
 function valuePrediction(anchor:IndustryAnchor){
   if(center.value){
     if(!center.value.selectCompany(anchor.code,anchor.date,anchor.release,undefined,anchor))return
@@ -219,7 +237,7 @@ onUnmounted(()=>{
   <template v-else>
     <header class="top"><div class="shell">
       <div class="brand"><img src="/mark.svg" alt="">CompoundScale</div>
-      <nav aria-label="主导航"><button v-for="t in tabs" :key="t.key" @click="go(t.key)" :aria-current="tab===t.key?'page':undefined"><Ico :name="t.key"/>{{t.name}}</button></nav>
+      <nav aria-label="主导航"><button v-for="t in tabs" :key="t.key" @click="go(t.key)" :disabled="t.key==='chart'&&tab==='screen'&&!!code&&!detailPanel?.context" :aria-current="tab===t.key?'page':undefined"><Ico :name="t.key"/>{{t.name}}</button></nav>
       <div class="profile"><span v-if="session.demo||session.mode==='demo'" class="demo">合成数据</span><span class="user">{{session.username}}</span>
         <button class="bell" @click="portfolioPage('alerts')" title="查看网页提醒" :aria-label="'提醒中心，'+(portfolio?.unread||0)+' 条未读'"><Ico name="bell"/><b v-if="portfolio?.unread">{{Math.min(99,portfolio.unread)}}</b></button>
         <button @click="logout" title="退出登录" aria-label="退出登录"><Ico name="exit"/></button></div>
@@ -229,7 +247,7 @@ onUnmounted(()=>{
         <button v-if="addedCode" @click="portfolioPage('watch',addedCode)">设置提醒</button>
         <button aria-label="关闭提示" @click="toast=''"><Ico name="close"/></button>
       </div>
-      <div class="notice" role="alert" v-if="error"><span>{{error}}</span><button @click="load">重试</button></div>
+      <div class="notice" role="alert" v-if="error"><span>{{error}}{{data?' 仍显示上次成功的筛选结果。':''}}</span><button :disabled="busy" @click="load(failedQuery)">重试</button></div>
       <div class="notice edge" role="alert" v-if="jobError"><span>行情任务 · {{jobError}}</span><button @click="checkJob()">重新检查</button></div>
       <div v-show="tab==='screen' && !code">
         <div class="titlebar">
@@ -248,16 +266,19 @@ onUnmounted(()=>{
           <button @click="loadNewest" :disabled="busy">{{date?'切换到最新行情':'加载新版行情'}}</button>
         </div>
         <p v-if="refreshing&&job.progress" class="proof update-alert" role="status">{{job.progress}}</p>
-        <Screener v-if="data" :data="data" :busy="busy" :replay="replayScreen" :favorites="portfolio?.codes||[]" :saving="!portfolio?.ready" @favorite="portfolio?.toggle($event)" v-model:date="date" v-model:view="view" v-model:basis="basis" v-model:universe="universe" @open="openDetail"/>
-        <button v-if="error" @click="date='';universe='all';view='a';basis='rolling'">返回最新行情</button>
+        <Screener v-if="data" :data="data" :busy="busy" :replay="replayScreen" :favorites="portfolio?.codes||[]" :saving="!portfolio?.ready" @favorite="portfolio?.toggle($event)"
+          :date="date" :view="view" :basis="basis" :universe="universe" :new-release="newRelease" @refresh="loadNewest" @open="openDetail"
+          @update:date="load({date:$event})" @update:view="load({view:$event})"
+          @update:basis="load({basis:$event})" @update:universe="load({universe:$event})"/>
+        <button v-if="error" @click="load({date:'',universe:'all',view:'a',basis:'rolling'})">返回最新行情</button>
       </div>
       <div v-if="code" v-show="tab==='screen'">
-        <DetailView :key="code+revision" :code="code" :release="detailSource?.release||data?.release_id" :initial-date="detailSource?.date||data?.date||date" :initial-view="detailSource?'a':view" :basis="detailSource?.basis||basis" :initial-metric="detailSource?.metric" :from-portfolio="!!detailSource" :watched="portfolio?.codes.includes(code)" :saving="!portfolio?.ready" @favorite="portfolio?.toggle(code)" @rules="portfolioPage('watch',code)" @back="go('screen')" @research="startResearch" @valuation="go('chart',false,$event)"/>
+        <DetailView ref="detailPanel" :key="code+revision" :code="code" :release="detailSource?.release||data?.release_id" :initial-date="detailSource?.date||data?.date||date" :initial-view="detailSource?'a':view" :basis="detailSource?.basis||basis" :initial-metric="detailSource?.metric" :from-portfolio="!!detailSource" :watched="portfolio?.codes.includes(code)" :saving="!portfolio?.ready" @favorite="portfolio?.toggle(code)" @rules="portfolioPage('watch',code)" @back="go('screen')" @research="startResearch" @valuation="go('chart')"/>
       </div>
-      <ValuationCenter v-if="valuation" v-show="tab==='chart'" ref="center" :initial="valuation" :release="data?.release_id" :return-to="code" @back="go('screen')" @alert="p=>portfolioPage('watch',p.code,p)"/>
+      <ValuationCenter v-if="valuation" v-show="tab==='chart'" ref="center" :initial="valuation" :latest-release="job.current_release_id||data?.release_id" :return-to="code" @back="go('screen')" @alert="p=>portfolioPage('watch',p.code,p)"/>
       <Portfolio ref="portfolio" v-show="tab==='portfolio'" :active="tab==='portfolio'" :release="data?.release_id||''" @notify="notify" @open="portfolioDetail" @valuation="portfolioValue"/>
       <div v-if="openedResearch" v-show="tab==='book'">
-        <Research ref="researchPanel" :session="session" :context="research" :active="tab==='book'" :stocks="data?.rows||[]" :dates="data?.dates||[]" :date="data?.date||date" @value="valuePrediction"/>
+        <Research ref="researchPanel" :session="session" :context="research" :active="tab==='book'" :stocks="data?.rows||[]" :release="data?.release_id||''" :date="data?.date||date" @value="valuePrediction"/>
       </div>
       <Notes v-if="tab==='notes'" :owner="session.can_manage_notes" @manage="go('gear',true)"/>
       <Notes v-if="managing" admin @back="go('gear')" @dirty="unsaved=$event" @read="go('notes')"/>

@@ -128,7 +128,7 @@ json industry_context(const Market& market,const string& code,const string& date
     const json* shares=effective_shares(c,day);
     auto modes=json::array();
     for(int mode=0;mode<3;mode++)modes.push_back({{"fields",industry_fields(code,mode)},{"drivers",drivers(code,mode)}});
-    return {{"date",day},{"dates",market.dates},{"code",code},{"name",c.at("name")},{"release_id",market.version},
+    return {{"date",day},{"dates",market.member_dates(code)},{"code",code},{"name",c.at("name")},{"release_id",market.version},
             {"reports",facts(c,day)},{"modes",modes},{"shares",shares?*shares:json(nullptr)}};
 }
 
@@ -184,6 +184,7 @@ json industry_save(const Market& market,json& state,const json& body){
         bool found=false;
         if(state.contains("runs"))for(const auto& r:state.at("runs"))if(r.at("id")==run_id){
             found=r.at("code")==code&&r.at("cutoff")==day&&r.at("year")==year&&r.at("quarters")==quarters&&
+                  (!r.contains("release_id")||r.at("release_id")==market.version)&&
                   r.value("mode","")=="live"&&r.value("industry_mode",-1)==body.at("inputs").at("mode")&&r.contains("analysis");
         }
         require(found,"研究建议与本次预测不一致，模拟数据不能保存为正式预测");

@@ -3,8 +3,8 @@ import {ref,reactive,computed,watch,nextTick} from 'vue'
 import {metrics,names,display,dpsDisplay,num,type Stock,type View,type Basis,type Screen,type ScreenDraft,type ScreenFilters,type SavedScreen,type FilterKey,type SortKey} from './api'
 import ScreenArchive from './ScreenArchive.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
-const props=defineProps<{data:Screen;busy:boolean;favorites:string[];saving:boolean;replay:(screen:SavedScreen)=>Promise<void>}>()
-defineEmits<{open:[code:string];favorite:[code:string]}>()
+const props=defineProps<{data:Screen;busy:boolean;newRelease:boolean;favorites:string[];saving:boolean;replay:(screen:SavedScreen)=>Promise<void>}>()
+defineEmits<{open:[code:string];favorite:[code:string];refresh:[]}>()
 const replayed=ref<SavedScreen>()
 const onlyFavorites=ref(false)
 const date=defineModel<string>('date',{required:true})
@@ -184,7 +184,7 @@ watch([status,size,sort,direction,query,board,industry,onlyFavorites,date,basis,
         <button class="text jump" @click="turn(0)">查看结果 {{filtered.length}} <Ico name="down"/></button>
       </div>
       <div class="cols four">
-        <TradingDayPicker v-model="date" label="交易日" show-label follow-latest :dates="data.dates" :disabled="busy"/>
+        <TradingDayPicker v-model="date" label="交易日" show-label follow-latest :outdated="newRelease" :dates="data.dates" :disabled="busy" @refresh="$emit('refresh')"/>
         <label>股票范围<select v-model="universe"><option value="all">{{fullMarket?'沪市 A 股':'沪市 A 股样本'}}</option><option value="index">上证综指成分 A 股</option></select></label>
         <label>板块<select aria-label="板块" v-model="board"><option value="">全部板块</option><option value="main">主板</option><option value="star">科创板</option></select></label>
         <label>行业<select aria-label="行业" v-model="industry"><option value="">全部行业</option>

@@ -141,8 +141,40 @@ class Bulk(unittest.TestCase):
         merged = distributions("600010", rows, [official], result, "2024-01-01", "2026-06-20")
         self.assertEqual(len(merged), 2)
         self.assertIn(official, merged)
+        canonical = dict(result[0], cash_a=18000)
+        for checked, before in (([canonical], result), ([], [canonical, result[1]])):
+            self.assertEqual(distributions("600010", rows, checked, before, "2024-01-01", "2026-06-20"),
+                             [canonical, result[1]])
         with self.assertRaises(ValueError):
             distributions("600010", [a, event(amount=3)], [], [], "2024-01-01", "2026-06-20")
+
+    def test_reconcile_vendor_duplicates_without_reviving_cancelled_payout(self):
+        def merge(before, rows):
+            return distributions("600010", rows, [], before, "2024-01-01", "2026-06-25")
+
+        vendor, = merge([], [event()])
+        original = dict(vendor, id="annual", pub=vendor["pub"] + " 18:00:00", verified=True, cash_a=1000)
+        revised = dict(original, pub="2026-06-12", per_ten=3, cash_a=1500)
+        cancelled = dict(id="annual", year=2025, pub="2026-06-15", ex=vendor["ex"], verified=True, cancelled=True)
+        verified = [original, revised, cancelled]
+        for extra in ([], [vendor], [dict(vendor, id="600010-2025-12-31-2026-06-19")]):
+            self.assertEqual(merge(verified + extra, [event()]), verified)
+            self.assertEqual(merge(verified + extra, []), verified)
+
+        # Two periods on one ex-date can both be genuine. If all available
+        # notice fields match one custom ID, fail instead of dropping a payout.
+        other = event("2025-06-30")
+        self.assertEqual(len(merge([original], [event(), dict(other, PRETAX_BONUS_RMB=1)])), 2)
+        self.assertEqual(len(merge([original], [event(), dict(other, NOTICE_DATE="2026-06-10")])), 2)
+        self.assertEqual(len(merge([dict(original, id=vendor["id"])], [event(), other])), 2)
+        with self.assertRaisesRegex(ValueError, "多个报告期"):
+            merge([original], [event(), other])
+        with self.assertRaisesRegex(ValueError, "公告日不符"):
+            merge([original], [dict(event(), NOTICE_DATE="2026-06-10")])
+        for correction in (event(amount=3), dict(event(amount=3), NOTICE_DATE="2026-06-12"),
+                           dict(event(), EX_DIVIDEND_DATE="2026-06-20")):
+            with self.assertRaisesRegex(ValueError, "更正"):
+                merge([original], [correction])
 
     def test_class_and_restatement(self):
         row = dict.fromkeys(TABLES[CAPITAL].split(","))

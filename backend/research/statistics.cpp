@@ -200,8 +200,15 @@ J statistics(J& state,const fs::path& dir,const string& method,const J& body,con
     auto& archive=state["statistics"];
     if(!drafts.is_object())drafts=J::object();
     if(!archive.is_object())archive=J::object();
-    if(method=="GET")return {{"projects",projects(state,code)},{"draft",drafts.value(code,J(nullptr))},
-        {"records",archive.value(code,J::array())},{"tushare",credentials(dir,"tushare").enabled}};
+    if(method=="GET"){
+        J out={{"projects",projects(state,code)},{"draft",drafts.value(code,J(nullptr))},
+               {"records",archive.value(code,J::array())},{"tushare",credentials(dir,"tushare").enabled}};
+        if(context.contains("dates")){
+            out["dates"]=context.at("dates");
+            out["release_id"]=context.at("release_id");
+        }
+        return out;
+    }
     check(method=="POST","不支持的统计操作");
     auto action=field(body,"action");
     if(action=="extract"){

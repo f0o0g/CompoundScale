@@ -1,7 +1,7 @@
 // node --experimental-strip-types --test tests/tradingDays.mjs
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {tradingDays,daysOfMonth,nearestDate,shiftWeek} from '../web/src/tradingDays.ts'
+import {tradingDays,daysOfMonth,nearestDate,dayInPeriod,shiftWeek} from '../web/src/tradingDays.ts'
 
 test('order, duplicates and missing months follow the supplied trading days',()=>{
   const input=['2026-04-01','2025-12-31','2026-04-01','2026-01-05']
@@ -28,6 +28,21 @@ test('month jumps choose a real session for missing days or short months',()=>{
   assert.equal(nearestDate(days,'2025-02-05'),days[1])
   assert.equal(nearestDate(days,'2025-02-31'),days[2])
   assert.equal(nearestDate([],'2025-02-01'),'')
+})
+
+test('changing the year keeps the month even if a neighbouring month is closer',()=>{
+  const calendar=tradingDays(['2025-07-31','2025-08-04','2025-08-29','2025-09-01','2026-08-31'])
+  assert.equal(dayInPeriod(calendar,'2026-08-31','2025'),'2025-08-29')
+  assert.equal(dayInPeriod(calendar,'2024-08-01','2025'),'2025-08-04')
+  assert.equal(dayInPeriod(calendar,'2025-09-01','2025-08'),'2025-08-04')
+})
+
+test('leap day and empty months stay in the selected year',()=>{
+  const calendar=tradingDays(['2024-02-29','2025-02-28','2025-03-03','2026-01-02'])
+  assert.equal(dayInPeriod(calendar,'2024-02-29','2025'),'2025-02-28')
+  assert.equal(dayInPeriod(calendar,'2025-02-28','2026'),'2026-01-02')
+  assert.equal(dayInPeriod(calendar,'2024-12-31','2025'),'2025-03-03')
+  assert.equal(dayInPeriod(calendar,'2025-02-28','2027'),'')
 })
 
 test('week navigation crosses gaps and stops at the first and last session',()=>{

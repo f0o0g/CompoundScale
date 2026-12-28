@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {computed,nextTick,onUnmounted,ref,useId,watch} from 'vue'
-import {daysOfMonth,nearestDate,shiftWeek,tradingDays} from './tradingDays'
+import {dayInPeriod,daysOfMonth,shiftWeek,tradingDays} from './tradingDays'
 
 const props=defineProps<{
-  label:string;modelValue:string;dates:string[];disabled?:boolean;showLabel?:boolean;followLatest?:boolean
+  label:string;modelValue:string;dates:string[];disabled?:boolean;showLabel?:boolean;followLatest?:boolean;outdated?:boolean
 }>()
-const emit=defineEmits<{'update:modelValue':[day:string]}>()
+const emit=defineEmits<{'update:modelValue':[day:string];refresh:[]}>()
 const id=useId()
 const root=ref<HTMLElement>(),trigger=ref<HTMLButtonElement>(),popup=ref<HTMLElement>()
 const opened=ref(false),cursor=ref('')
@@ -64,6 +64,7 @@ function choose(day:string){
   if(props.disabled||(!day&&!props.followLatest)||(day&&!days.value.includes(day)))return
   close(true)
   if(day!==props.modelValue)emit('update:modelValue',day)
+  else if(props.followLatest&&day==='')emit('refresh')
 }
 function step(n:1|-1){
   const day=days.value[index.value+n]
@@ -72,13 +73,18 @@ function step(n:1|-1){
 // Browsing months never commits a date or discards an unfinished valuation.
 function browse(target?:string){
   if(!target)return
-  const list=target.length===4?days.value.filter(d=>d.startsWith(target)):calendar.value.byMonth.get(target)
-  if(!list?.length)return
-  cursor.value=nearestDate(list,target+cursor.value.slice(target.length))
-  void nextTick(position)
+  cursor.value=dayInPeriod(calendar.value,cursor.value,target)||cursor.value
+}
+function moveMonth(n:1|-1){
+  const next=monthIndex.value+n
+  browse(calendar.value.months[next])
+  // At the first or last month the clicked arrow becomes disabled and loses focus.
+  if(next===0||next===calendar.value.months.length-1)void focusDay()
+  else void nextTick(position)
 }
 function changePeriod(event:Event){
   browse((event.target as HTMLSelectElement).value)
+  void nextTick(position)
 }
 function navigate(e:KeyboardEvent){
   const i=days.value.indexOf(cursor.value)
@@ -111,7 +117,7 @@ function navigate(e:KeyboardEvent){
         :aria-controls="opened?id+'-calendar':undefined" :disabled="disabled||!days.length"
         @click="opened?close():open()" @keydown.down.prevent="open"
         @keydown.left.prevent="step(-1)" @keydown.right.prevent="step(1)">
-        <span v-if="followLatest&&!modelValue" class="latest">最新</span>
+        <span v-if="followLatest&&!modelValue" class="latest">{{outdated?'旧版':'最新'}}</span>
         <Ico v-else name="date"/>{{selected||'暂无日期'}}<Ico name="down"/>
       </button>
       <button type="button" class="step" aria-label="下一交易日" title="下一交易日"
@@ -120,7 +126,7 @@ function navigate(e:KeyboardEvent){
     <div v-if="opened" ref="popup" class="calendar" role="dialog" :aria-label="label+'日历'" :id="id+'-calendar'">
       <div class="period">
         <button type="button" aria-label="上个月" :disabled="monthIndex<=0"
-          @click="browse(calendar.months[monthIndex-1])"><Ico name="prev"/></button>
+          @click="moveMonth(-1)"><Ico name="prev"/></button>
         <div class="jump">
           <select aria-label="年份" :value="year" @change="changePeriod">
             <option v-for="y in calendar.years" :value="y" :key="y">{{y}} 年</option>
@@ -130,7 +136,7 @@ function navigate(e:KeyboardEvent){
           </select>
         </div>
         <button type="button" aria-label="下个月" :disabled="monthIndex===calendar.months.length-1"
-          @click="browse(calendar.months[monthIndex+1])"><Ico name="next"/></button>
+          @click="moveMonth(1)"><Ico name="next"/></button>
       </div>
       <div class="dates" role="group" :aria-label="month" @keydown="navigate">
         <span v-for="w in weekdays" :key="w" aria-hidden="true">{{w}}</span>
@@ -142,7 +148,7 @@ function navigate(e:KeyboardEvent){
       <div class="shortcuts">
         <button type="button" :title="days[0]" @click="choose(days[0])">最早</button>
         <small aria-live="polite">本月可选 {{available.length}} 天</small>
-        <button type="button" :title="last" @click="choose(followLatest?'':last)">{{followLatest?'跟随最新':'最新'}}</button>
+        <button type="button" :title="followLatest?'读取最新发布的行情':'当前版本最后一个交易日 · '+last" @click="choose(followLatest?'':last)">{{followLatest?'跟随最新':'最新'}}</button>
       </div>
     </div>
   </div>

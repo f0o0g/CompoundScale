@@ -308,6 +308,7 @@ static J dispatch(J& s,const string& method,const string& path,const J& body,
             for(const auto& run:s["runs"]) {
                 J row;
                 for(auto key:{"id","code","cutoff","year","skill_id","status","version"}) row[key]=run.at(key);
+                if(run.contains("release_id"))row["release_id"]=run.at("release_id");
                 if(is_lens(run)){
                     for(auto key:{"kind","name","created_at","skill_name","skill_version","parent_id","mode"})
                         if(run.contains(key))row[key]=run.at(key);
@@ -338,6 +339,7 @@ static J dispatch(J& s,const string& method,const string& path,const J& body,
                 const char* endings[]={"","-03-31","-06-30","-09-30"};
                 check(year+endings[quarters]<=cutoff,"所选累计期间在资料截止日尚未结束");
                 run["industry_mode"]=m;
+                if(body.contains("release_id"))run["release_id"]=body.at("release_id");
             }
             s["runs"].push_back(run);
             return run;

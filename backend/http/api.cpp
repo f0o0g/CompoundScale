@@ -268,9 +268,14 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         auto body=payload(r,path);
         json evidence=nullptr;
         if(path=="/research/statistics"){
-            if(r.method=="GET")body={{"code",param(r,"code")}};
+            if(r.method=="GET"){
+                auto code=param(r,"code");
+                auto batch=app.market(param(r,"release_id"));
+                body={{"code",code}};
+                evidence={{"release_id",batch->version},{"dates",batch->member_dates(code)}};
+            }
             if(r.method=="POST"&&body.value("action","")=="extract")
-                evidence=stats_context(*app.market(),body.at("code"),body.at("date"));
+                evidence=stats_context(*app.market(body.value("release_id","")),body.at("code"),body.at("date"));
         }
         if(path=="/research"&&r.method=="POST"&&body.value("kind","")=="lens"){
             auto batch=app.market(body.at("release_id").get<std::string>());
@@ -279,7 +284,9 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         if(path=="/research"&&r.method=="POST"&&body.contains("industry_mode")){
             if(user!="owner")return error(res,403,"仅本人可使用行业研究");
             // Reject unusable cutoffs before any material is selected or sent.
-            industry_context(*app.market(),body.at("code"),body.at("cutoff"));
+            auto batch=app.market(body.value("release_id",""));
+            industry_context(*batch,body.at("code"),body.at("cutoff"));
+            body["release_id"]=batch->version;
         }
         std::lock_guard guard(app.research_mutex);
         auto working=app.state;

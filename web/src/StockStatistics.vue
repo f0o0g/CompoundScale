@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
-import {api,errorText,num,timestamp,type Stock} from './api'
+import {api,errorText,num,params,timestamp,type Stock} from './api'
 import type {DocumentInfo} from './lens'
 import StockPicker from './StockPicker.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
 
-const props=defineProps<{active:boolean;docs:DocumentInfo[];stocks:Stock[];code:string;date:string;dates:string[]}>()
+const props=defineProps<{active:boolean;docs:DocumentInfo[];stocks:Stock[];code:string;date:string;release:string}>()
 const emit=defineEmits<{uploaded:[doc:DocumentInfo]}>()
 const sources={report:'财报原文',project:'研究项目',export:'项目导出文件',tushare:'Tushare Pro'}
 type Source=keyof typeof sources
@@ -14,11 +14,14 @@ interface Candidate{field:string;value:number;location:string;excerpt:string;edi
 interface Info{id:string;code:string;name:string;date:string;period:string;source:Source;label:string;release_id:string;kind:string;mode?:string;source_id?:string;run?:string;cutoff?:string}
 interface Draft extends Info{items:Candidate[];warnings:string[];matched:number}
 interface Saved extends Info{values:Record<string,number>;metrics:Record<string,number>;evidence:Record<string,Candidate>;saved_at:string;note:string}
-interface Stats{projects:Project[];draft?:Draft;records:Saved[];tushare:boolean}
+interface Stats{projects:Project[];draft?:Draft;records:Saved[];tushare:boolean;dates:string[];release_id:string}
 const fields:Record<string,string>={revenue:'营业收入',parent:'归母净利润',total:'合并净利润',equity:'归母净资产',assets:'总资产',liabilities:'总负债',cashflow:'经营现金流净额',shares:'总股本',price:'A 股收盘价',dps:'每股现金股息'}
 const metrics:Record<string,string>={pe:'市盈率',pb:'市净率',yield:'每股股息率',cap:'A 股价折算总市值',eps:'每股归母利润',bps:'每股归母净资产',margin:'销售净利率',debt:'资产负债率',conversion:'净现比'}
 const periodEnds=['-03-31','-06-30','-09-30','-12-31']
 const symbol=ref(''),date=ref(''),year=ref(0),quarter=ref('-12-31'),source=ref<Source>('report'),unit=ref('元')
+const requestedRelease=ref(props.release)
+const calendar=ref<Pick<Stats,'dates'|'release_id'>>()
+const dates=computed(()=>calendar.value?.dates||[])
 const period=computed(()=>year.value+quarter.value)
 const doc=ref(''),project=ref(''),tushare=ref(false),busy=ref(false),error=ref(''),notice=ref('')
 const projects=ref<Project[]>([]),records=ref<Saved[]>([]),draft=ref<Draft>(),selected=ref(''),confirm=ref(false),note=ref('')
@@ -33,9 +36,11 @@ const options=computed(()=>{
 })
 const filled=computed(()=>Object.entries(inputs.value).filter(([,item])=>item.value!==''&&Number.isFinite(Number(item.value))))
 const usable=computed(()=>source.value==='project'?!!project.value:source.value==='tushare'?tushare.value:!!doc.value)
-function selectStock(code:string,day:string){
- if(busy.value)return
+function selectStock(code:string,day:string,release:string){
+ if(busy.value)return false
+ requestedRelease.value=release
  symbol.value=code;date.value=day;year.value=Number(day.slice(0,4))-1
+ return true
 }
 defineExpose({selectStock})
 const label=(info:Info)=>info.mode==='mock'?'模拟演练':info.kind==='estimate'?'研究估算':'财报核对'
@@ -73,28 +78,33 @@ watch(project,()=>{const p=projects.value.find(p=>p.id===project.value);if(p)set
 let request=0
 async function load(){
  const seq=++request
+ calendar.value=undefined
  if(!symbol.value)return
  try{
-   const data=await api<Stats>('/research/statistics?code='+symbol.value)
+   const data=await api<Stats>('/research/statistics?'+params({code:symbol.value,release_id:requestedRelease.value}))
    if(seq!==request)return
+   calendar.value={dates:data.dates,release_id:data.release_id}
+   if(!date.value&&data.dates.length){
+     date.value=data.dates[data.dates.length-1]
+     year.value=Number(date.value.slice(0,4))-1
+   }
    projects.value=data.projects.reverse();records.value=data.records.reverse();tushare.value=data.tushare
    if(data.draft?.id!==draft.value?.id)receive(data.draft)
  }catch(e){if(seq===request)error.value=errorText(e)}
 }
-watch(symbol,()=>{
- receive();records.value=[];projects.value=[];project.value='';selected.value='';doc.value='';error.value='';notice.value=''
- void load()
-})
-watch(()=>props.active,active=>{
- if(!active)return
- if(!date.value){
-  date.value=props.date||props.dates[0]||''
-  year.value=Number(date.value.slice(0,4)||new Date().getFullYear())-1
- }
- if(!symbol.value)symbol.value=props.code||props.stocks[0]?.code||''
- else void load()
+watch([()=>props.active,()=>props.code],([active,code])=>{
+ if(!active||symbol.value)return
+ requestedRelease.value=props.release
+ date.value=props.date
+ year.value=Number(date.value.slice(0,4)||new Date().getFullYear())-1
+ symbol.value=code||props.stocks[0]?.code||''
 },{immediate:true})
-watch(()=>props.code,code=>{if(!symbol.value&&props.active)symbol.value=code})
+watch([symbol,requestedRelease,()=>props.active],([code,,active],[previous])=>{
+ if(code!==previous){
+  receive();records.value=[];projects.value=[];project.value='';selected.value='';doc.value='';notice.value=''
+ }
+ if(active&&code){error.value='';void load()}
+},{immediate:true})
 async function act(fn:()=>Promise<void>){
  if(busy.value)return
  busy.value=true;error.value='';notice.value=''
@@ -117,11 +127,12 @@ function upload(event:Event){
 }
 const post=<T,>(action:string,body:object)=>api<T>('/research/statistics','POST',{code:symbol.value,action,...body})
 function extract(){
- if(!props.dates.includes(date.value))return
+ if(!calendar.value||!dates.value.includes(date.value))return
+ const release_id=calendar.value.release_id
  if(draft.value&&!window.confirm('将用本次提取替换当前股票的待核对草稿，继续吗？'))return
  void act(async()=>{
   ++request
-  const next=await post<Draft>('extract',{date:date.value,period:period.value,source:source.value,unit:unit.value,
+  const next=await post<Draft>('extract',{date:date.value,release_id,period:period.value,source:source.value,unit:unit.value,
     id:source.value==='project'?project.value:doc.value})
   receive(next)
  })
@@ -150,10 +161,11 @@ function remove(action:'delete'|'discard',id:string){
    <form class="stack" @submit.prevent="extract">
     <div class="pick">
       <div class="security"><span class="label">股票</span><StockPicker v-model="symbol" :stocks="stocks" label="统计股票" :disabled="busy"/></div>
-      <TradingDayPicker v-model="date" label="收盘日" show-label :dates="dates" :disabled="busy"/>
+      <TradingDayPicker v-model="date" label="收盘日" show-label :dates="dates" :disabled="busy||!dates.length"/>
       <label>报告年度<input type="number" v-model.number="year" min="1990" max="2100" required></label>
       <label>报告期<select v-model="quarter"><option v-for="(end,i) in periodEnds" :key="end" :value="end">{{['一季报','半年报','三季报','年报'][i]}}</option></select></label>
     </div>
+    <p v-if="calendar&&!dates.includes(date)" class="notice">{{dates.length?'该股在所选日期没有行情，请重新选择收盘日。':'本版行情中没有该股可选的交易日。'}}</p>
     <div class="source">
       <label>数据来源<select v-model="source"><option v-for="(title,key) in sources" :key="key" :value="key">{{title}}</option></select></label>
       <template v-if="source==='report'||source==='export'">
@@ -179,12 +191,13 @@ function remove(action:'delete'|'discard',id:string){
       <button class="primary" :disabled="!usable||!symbol||!dates.includes(date)||busy">{{busy?'正在处理…':source==='tushare'?'查询并核对':'提取并核对'}} <Ico name="arrow"/></button>
     </div>
    </form>
-   <p v-if="error" class="notice" role="alert">{{error}}</p>
+   <p v-if="error" class="notice" role="alert">{{error}} <button v-if="!calendar" type="button" @click="error='';load()">重新读取</button></p>
    <p v-if="notice" class="proof" role="status">{{notice}}</p>
  </section>
  <form v-if="draft" class="panel stack" @submit.prevent="save">
    <div class="edge"><h2>核对字段 · {{draft.name}}　{{draft.period}}</h2><span class="tag">{{label(draft)}} · 提取 {{draft.matched}} 项</span></div>
-   <p class="muted">{{draft.label}}　行情日 {{draft.date}}　{{draft.cutoff?'项目截止 '+draft.cutoff:''}}</p>
+   <p class="muted">{{draft.label}}　行情日 {{draft.date}}　版本 {{draft.release_id}}　{{draft.cutoff?'项目截止 '+draft.cutoff:''}}</p>
+   <p v-if="calendar&&(draft.date!==date||draft.release_id!==calendar.release_id)" class="notice">草稿的交易日或行情版本与当前选择不同。要按当前选择核对，请重新提取。</p>
    <div class="notice" v-if="draft.warnings.length"><p v-for="w in draft.warnings" :key="w">{{w}}</p></div>
    <div class="review">
     <div v-for="(title,k) in fields" :key="k" class="fact">

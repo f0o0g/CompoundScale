@@ -41,6 +41,14 @@ int main()try{
     near(old["reports"][0]["profit"],240);
     auto current=industry_context(market,"600900","2025-10-31");
     check(current["reports"].size()==2,"missing visible revision");
+    auto historical=data;
+    historical["calendar"]={{"source","test"},{"dates",json::array({"2003-11-17","2025-10-29","2025-10-30","2025-10-31"})}};
+    historical["rosters"]["2025-10-29"]={{"source","test"},{"members",{{"601600",metal.at("listed")}}}};
+    const Market limited(historical,"","real");
+    check(industry_context(limited,"600900","2025-10-30").at("dates")==json::array({"2025-10-30","2025-10-31"}),
+          "industry date picker offered pre-listing or off-roster sessions");
+    reject([&]{industry_context(limited,"600900","2003-11-17");});
+    reject([&]{industry_context(limited,"600900","2025-10-29");});
     near(current["reports"][1]["profit"],242);
     check(current["reports"][1]["eps"].is_null(),"missing EPS became zero");
     const json cash={{"da",10},{"capex",20},{"wc",-4},{"net_debt",-7},{"other",3}};
@@ -106,6 +114,12 @@ int main()try{
         bad[key]=invalid.at(key);
         reject([&]{industry_save(market,state,bad);});
     }
+    auto withRun=b,linked=state;
+    withRun["run_id"]="mock";
+    linked["runs"][0].update({{"mode","live"},{"release_id","different-release"}});
+    reject([&]{industry_save(market,linked,withRun);});
+    linked["runs"][0]["release_id"]=market.version;
+    check(industry_save(market,linked,withRun).at("release_id")==market.version,"matching advice release");
     auto one=industry_save(market,state,b);
     check(!one.at("manual").get<bool>()&&one.at("version")==1,"official reference");
     check(industry_evaluate(one).at("annual")==one.at("annual"),"replay");

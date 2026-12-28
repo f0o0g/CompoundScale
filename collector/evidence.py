@@ -179,6 +179,8 @@ def _merge(stock, table, items, root, folder, index, asof, counts):
         fields = {key: item[key] for key in sorted(item.keys() - FIELDS)}
         fields["pub"] = pub = ref["pub"]
         key = identity(fields)
+        if table == "dividends" and key in stock.get("dividend_aliases", {}):
+            raise ValueError(f"同笔派息已有记录，请复用原事件编号 {stock['dividend_aliases'][key]}")
         prior = [k for k in records if k[0] == key and k[1] < pub]
         if review:
             _review(fields, stock, asof)
