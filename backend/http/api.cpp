@@ -1,6 +1,7 @@
 #include "app/app.hpp"
 #include "market/saved.hpp"
 #include "market/disclosures.hpp"
+#include "market/source_trial.hpp"
 #include "notes/service.hpp"
 #include "valuation/forecast.hpp"
 #include "valuation/models.hpp"
@@ -82,7 +83,7 @@ static json payload(const Request& r,const std::string& path){
         return {{"filename",f.filename},{"content",f.content}};
     }
     if(r.body.empty())return json::object();
-    if(r.body.size()>1024*1024)throw std::invalid_argument("请求过大");
+    if(r.body.size()>(path=="/source-trial"?11:1)*1024*1024)throw std::invalid_argument("请求过大");
     auto j=json::parse(r.body);
     if(!j.is_object())throw std::invalid_argument("预期 JSON 对象");
     return j;
@@ -99,6 +100,17 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
     if(path=="/session")return sessions.session(app,r,res);
     const auto user=sessions.principal(r);
     if(user.empty())return error(res,401,"登录已失效");
+    if(path=="/source-trial"){
+        if(user!="owner")return error(res,403,"仅本人可评估数据源");
+        if(r.method=="GET"){
+            auto m=app.market(param(r,"release_id"));
+            return respond(res,{{"release_id",m->version},{"dates",m->dates},{"cloud",cloud_trial()}});
+        }
+        if(r.method!="POST")return error(res,405,"仅支持查询和评估");
+        const auto input=payload(r,path);
+        auto m=app.market(input.at("release_id").get<std::string>());
+        return respond(res,source_trial(*m,input));
+    }
     if(path=="/integrations"){
         if(user!="owner")return error(res,403,"仅本人可配置服务");
         if(r.method!="GET"&&r.method!="POST")return error(res,405,"不支持的接口配置操作");

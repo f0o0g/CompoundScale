@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "market/source_trial.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
@@ -128,11 +129,26 @@ int main(int argc,char**argv)try{
         auto data=m.screens("",false,false,false); data.erase("dates");
         std::cout<<data.dump(2)<<"\n";return 0;
     }
-    if(argc!=1)throw std::runtime_error("usage: compoundscale [--check batch_dir]");
+    if(argc>=5&&argc<=7&&std::string(argv[1])=="--source-trial"){
+        cs::Market m(cs::import_batch(argv[2]),cs::now_cn(),"real");
+        cs::json request={{"release_id",m.version},{"date",argv[3]},{"sample",argv[4]}};
+        if(argc>=6){
+            request["candidate"]=cs::json::parse(cs::read_file(argv[5]));
+            if(request.at("candidate").at("terms").at("export")!=true)
+                throw std::invalid_argument("未确认导出许可，请在网页内核对");
+        }
+        if(argc==7){
+            request["drill"]=argv[6];
+            request["confirmed"]=true;
+        }
+        std::cout<<cs::source_trial(m,request).dump()<<"\n";
+        return 0;
+    }
+    if(argc!=1)throw std::runtime_error("usage: compoundscale [--check batch_dir | --source-trial batch_dir date 20|100|all [candidate.json [drill_group]]]");
     int port=std::stoi(cs::env("CS_PORT","8080"));
     if(port<1||port>65535)throw std::runtime_error("端口范围无效");
     cs::App app;
-    std::cout<<"CompoundScale V1.3 http://127.0.0.1:"<<port<<" / "<<app.market()->dates.size()<<" trading days, "
+    std::cout<<"CompoundScale V1.4 http://127.0.0.1:"<<port<<" / "<<app.market()->dates.size()<<" trading days, "
              <<app.market()->data.value("roster_count",app.market()->data.at("securities").size())<<" securities"<<std::endl;
     return cs::serve(app,port);
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}

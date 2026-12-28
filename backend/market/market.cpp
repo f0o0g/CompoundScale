@@ -58,7 +58,7 @@ json import_batch(const fs::path& dir) {
     }
     return data;
 }
-static bool published(const std::string& t){
+bool published(const std::string& t){
     if(!valid_date(t.substr(0,10)))return false;
     if(t.size()==10)return true;
     static const std::regex re(R"([0-9-]{10}[ T]([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?)");
@@ -108,6 +108,9 @@ static bool covered(const json& c,const std::string& day,const std::string& late
     if(c.contains("coverage_from")&&c.at("coverage_from")<=day)return true;
     const auto& quotes=c.at("quotes");
     return !quotes.empty()&&quotes.front().at("date")<=day;
+}
+bool Market::in_screen(const json& c,const std::string& day)const{
+    return covered(c,day,dates.back(),roster_for(data,day));
 }
 static bool main_board(const std::string& code){
     return code.starts_with("600")||code.starts_with("601")||code.starts_with("603")||code.starts_with("605");

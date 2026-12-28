@@ -1,0 +1,37 @@
+{
+  "format": "tushare",
+  "provider": "Tushare Pro 格式演练",
+  "captured_at": "2025-10-31 14:30:00",
+  "terms": {
+    "reference": "合成响应，不含真实接口数据，真实数据需另行核对授权。",
+    "personal": true,
+    "retention": true,
+    "cloud": false,
+    "export": false
+  },
+  "units": {"amount": "CNY", "shares": "shares", "price": "CNY/share", "h_price": "HKD/share", "fx": "CNY/HKD"},
+  "securities": [
+    {
+      "code": "600900",
+      "listed": "20031118",
+      "responses": [
+        {
+          "api_name": "daily",
+          "code": 0,
+          "data": {
+            "fields": ["ts_code", "trade_date", "close"],
+            "items": [["600900.SH", "20251030", 28.47]]
+          }
+        },
+        {
+          "api_name": "income",
+          "code": 0,
+          "data": {
+            "fields": ["ts_code", "end_date", "ann_date", "f_ann_date", "report_type", "n_income_attr_p"],
+            "items": [["600900.SH", "20250930", "20251029", "20251030", "1", 28192874494.95]]
+          }
+        }
+      ]
+    }
+  ]
+}

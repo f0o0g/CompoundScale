@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -11,10 +12,13 @@ namespace {
 using std::string;
 using namespace std::chrono;
 
-string plus_seconds(const string& date,int seconds_to_add){
+sys_seconds local_stamp(const string& date){
     const auto day=sys_days{year{std::stoi(date.substr(0,4))}/std::stoi(date.substr(5,2))/std::stoi(date.substr(8,2))};
-    const auto stamp=day+hours{std::stoi(date.substr(11,2))}+minutes{std::stoi(date.substr(14,2))}+
-        seconds{std::stoi(date.substr(17,2))+seconds_to_add};
+    return day+hours{std::stoi(date.substr(11,2))}+minutes{std::stoi(date.substr(14,2))}+
+        seconds{std::stoi(date.substr(17,2))};
+}
+string plus_seconds(const string& date,int seconds_to_add){
+    const auto stamp=local_stamp(date)+seconds{seconds_to_add};
     const auto whole=floor<days>(stamp);
     const auto d=year_month_day{whole};
     const auto t=hh_mm_ss{stamp-whole};
@@ -132,6 +136,88 @@ void record_failure(json& job,const string& now,const string& reason,const strin
     job["next_retry_at"]=next;
     job["status"]="waiting";
 }
+
+string delay_reason(const json* job,const string& checkpoint){
+    if(!job)return "检查点前无任务记录，停机或调度原因待核";
+    const auto reason=job->value("reason","");
+    if(reason=="interrupted")return "服务中断，采集未完成";
+    if(job->at("status")=="running"||job->value("finished_at","")>checkpoint)return "检查点时任务尚未完成";
+    if(reason=="stale")return "来源尚未提供目标日收盘";
+    if(reason=="auth")return "来源拒绝访问";
+    if(reason=="transient")return job->contains("not_before")?"来源要求延后重试":"网络或来源暂时不可用";
+    if(reason=="invalid")return "采集、校验或发布失败";
+    if(job->at("status")=="success")return "收盘仍有待核缺价或缺少覆盖依据";
+    return "未按时发布，原因待核";
+}
+
+json source_observation(const TradingCalendar& calendar,const string& stamp,const json& journal){
+    // Walk backwards via plan so a gap in the verified calendar ends the window.
+    struct Evidence {
+        const json* last=nullptr; // last attempt started no later than the checkpoint
+        string arrival,release;
+        bool skipped=false;
+    };
+    std::map<string,Evidence,std::greater<>> window;
+    const auto observed=journal.at("observed_from").get<string>(),universe=scope();
+    auto cursor=stamp.substr(0,10)+" 20:00:00";
+    if(cursor>stamp)cursor=plus_seconds(cursor,-86400);
+    while(window.size()<20){
+        const auto day=calendar.plan(cursor,"").at("expected_date").get<string>();
+        if(day.empty())break;
+        // The global gap map can also contain omissions from a different
+        // universe. Only matching jobs below can establish a missed session.
+        window.try_emplace(day);
+        cursor=plus_seconds(day+" 20:00:00",-86400);
+    }
+    // A startup snapshot or historical backfill in arrivals alone says
+    // nothing about the scope and completeness of a daily feed at 20:00.
+    for(const auto& job:journal.at("jobs")){
+        if(job.value("scope","")!=universe||job.at("started_at")>stamp)continue;
+        if(job.at("status")=="success"&&job.contains("gaps")){
+            for(const auto& gap:job.at("gaps")){
+                auto it=window.find(gap.get_ref<const string&>());
+                if(it!=window.end())it->second.skipped=true;
+            }
+        }
+        const auto& day=job.at("target_date").get_ref<const string&>();
+        auto it=window.find(day);
+        if(it==window.end())continue;
+        auto& proof=it->second;
+        if(job.at("started_at")<=day+" 20:00:00"&&!proof.last)proof.last=&job;
+        if(job.at("status")!="success"||job.value("actual_date","")!=day||!job.contains("counts")||
+           job.at("counts").value("missing",-1)!=0||job.at("counts").value("priced",0)<=0)continue;
+        const auto at=job.value("published_at",job.value("finished_at",""));
+        if(at.size()!=19||at<day+" 15:00:00"||at>stamp||(!proof.arrival.empty()&&proof.arrival<=at))continue;
+        proof.arrival=at;
+        proof.release=job.value("release_id","");
+    }
+    json rows=json::array();
+    int days=0,on_time=0,recovered=0;
+    for(const auto& [day,proof]:window){
+        const auto checkpoint=day+" 20:00:00";
+        json row={{"date",day},{"status","unknown"},{"arrived_at",""},{"delay_seconds",nullptr},
+                  {"reason",checkpoint<observed?"检查点时尚未开始监测":"无当日任务或跨日缺口记录"}};
+        if(checkpoint>=observed&&(proof.last||proof.skipped||!proof.arrival.empty())){
+            ++days;
+            row["status"]="missing";
+            row["reason"]=delay_reason(proof.last,checkpoint);
+            if(proof.last)row["job_id"]=proof.last->at("id");
+            if(!proof.arrival.empty()){
+                const bool timely=proof.arrival<=checkpoint;
+                if(timely){++on_time;row["reason"]="按时发布";}
+                else ++recovered;
+                row["status"]=timely?"on_time":"recovered";
+                row["arrived_at"]=proof.arrival;
+                row["release_id"]=proof.release;
+                row["delay_seconds"]=timely?0:(local_stamp(proof.arrival)-local_stamp(checkpoint)).count();
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    return {{"observed_from",observed},{"scope",universe},{"days",days},{"on_time",on_time},{"late",days-on_time},
+        {"recovered",recovered},{"unknown",window.size()-days},{"complete",days==20},{"review",days-on_time>=2},
+        {"rows",std::move(rows)}};
+}
 }
 void App::persist_updates(){
     atomic_write(store.dir/"refresh-jobs.json",updates.dump());
@@ -164,6 +250,7 @@ void App::recover_updates(){
             last["updated_at"]=stamp;
             if(last.value("candidate_id","")==current->version&&last.value("actual_date","")==current->dates.back()){
                 last["release_id"]=current->version;
+                last["published_at"]=current->updated;
                 record_success(updates,last,current->updated);
                 last["message"]="已核实中断前的发布结果，无需重复采集";
             }else{
@@ -375,7 +462,7 @@ json App::jobs(int page,int size){
         {"late",days-on_time},{"recovered",recovered},{"failed",failed},{"missing",latest.at("current_counts").at("missing")},
         {"avg_duration_seconds",finished?duration/finished:0}};
     return {{"page",page},{"page_size",size},{"total",jobs.size()},{"jobs",std::move(list)},
-        {"latest",std::move(latest)},{"summary",summary}};
+        {"latest",std::move(latest)},{"summary",summary},{"observation",source_observation(calendar,stamp,updates)}};
 }
 void App::collect(string id){
     const auto started=steady_clock::now();
@@ -434,6 +521,7 @@ void App::collect(string id){
             {std::lock_guard lock(job_mutex);updates.at("jobs").front()=task;persist_updates();}
             store.publish(*next,dir.string());
             {std::lock_guard lock(market_mutex);current=next;source=dir.string();}
+            task["published_at"]=refresh_now();
             if(!sync_watch())task["watch_warning"]=true;
         }
         task["release_id"]=next->version;

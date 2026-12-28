@@ -67,6 +67,7 @@ function set(name,text){writeFileSync(resolve(home,name),text)}
 const clock=stamp=>set('test-clock.txt',stamp)
 const source=mode=>set('mode',mode)
 const latest=()=>api('/jobs/latest')
+const observation=async()=>(await api('/jobs?page=1&page_size=1')).observation
 async function wait(test){
   let state
   for(let i=0;i<150;i++){
@@ -88,6 +89,11 @@ try{
   assert.equal(stale.next_retry_at,day+' 19:05:00')
   assert.equal(stale.market_date,end)
   assert.ok(stale.stale)
+  const initialWindow=await observation()
+  assert.equal(initialWindow.days,0)
+  assert.equal(initialWindow.unknown,20)
+  assert.equal(initialWindow.rows[0].date,end) // today's checkpoint has not been reached
+  assert.equal(initialWindow.rows[0].status,'unknown') // a seed batch is not an observation
   await stop()
   await launch()
   assert.equal((await latest()).id,stale.id)
@@ -122,6 +128,13 @@ try{
   assert.equal(list.total,4)
   assert.equal(list.summary.on_time,1)
   assert.equal(list.summary.days,1)
+  assert.equal(list.observation.days,1)
+  assert.equal(list.observation.on_time,1)
+  assert.equal(list.observation.unknown,19)
+  assert.equal(list.observation.complete,false)
+  assert.equal(list.observation.rows[0].arrived_at,day+' 19:15:00')
+  assert.equal(list.observation.rows[0].release_id,published.release_id)
+  assert.equal(list.observation.rows[0].delay_seconds,0)
   await api('/jobs?page=zero',undefined,422)
   await api('/jobs?page_size=101',undefined,422)
   await api('/jobs/'+same.id+'/retry',{},422)
@@ -164,11 +177,23 @@ try{
   await launch(false,false)
   await delay(300)
   assert.equal((await latest()).id,corrupt.id)
+  const before=await observation()
+  assert.equal(before.days,2)
+  assert.equal(before.late,1)
+  assert.equal(before.review,false)
+  assert.equal(before.rows[0].status,'unknown') // no job or recorded gap yet on Nov 4
+  assert.match(before.rows[1].reason,/采集/)
+  assert.equal(before.rows[2].date,day) // the 20-session window spans months
   await api('/refreshes',{},202)
   const current=await wait(j=>j.status==='success')
   assert.deepEqual(current.gaps,['2025-11-03','2025-11-04'])
   assert.equal(current.market_date,'2025-11-05')
   assert.equal(current.auto_refresh,false)
+  const gap=await observation()
+  assert.equal(gap.review,true)
+  assert.equal(gap.late,2)
+  assert.equal(gap.rows[0].status,'missing')
+  assert.match(gap.rows[0].reason,/待核/)
   const history=await api('/history/coverage?start=2025-11-03&end=2025-11-04')
   assert.equal(history.rows[0].missing,2)
   await stop()
@@ -190,8 +215,65 @@ try{
   clock('2025-11-06 19:00:00')
   const stopped=await wait(j=>j.attempt===4&&j.status==='failed')
   assert.ok(!stopped.next_retry_at&&stopped.retryable)
+  clock('2025-11-06 20:00:00')
+  const checked=await observation()
+  assert.equal(checked.days,5)
+  assert.equal(checked.on_time,2)
+  assert.equal(checked.late,3)
+  assert.match(checked.rows[0].reason,/网络/)
+  assert.equal(checked.rows[0].delay_seconds,null)
+  source('success')
+  clock('2025-11-06 20:02:30')
+  await api('/jobs/'+stopped.id+'/retry',{},202)
+  await wait(j=>j.status==='success')
+  const repaired=await observation()
+  assert.equal(repaired.late,3)
+  assert.equal(repaired.recovered,1)
+  assert.equal(repaired.rows[0].status,'recovered')
+  assert.equal(repaired.rows[0].delay_seconds,150)
+  assert.match(repaired.rows[0].reason,/网络/)
   await stop()
-  console.log('PASS: daily recovery, stale close, timed retry, deduplication, holidays, disclosure cutoff, rate limit, rollback, gaps, journal')
+
+  // A complete synthetic month, including a late recovery and a nominal
+  // success with an unexplained missing price. An older failure rolls out.
+  clock('2025-11-28 20:00:00')
+  const sessions=Array.from({length:28},(_,i)=>'2025-11-'+String(28-i).padStart(2,'0'))
+    .filter(d=>![0,6].includes(new Date(d).getUTCDay()))
+  const saved=JSON.parse(readFileSync(file))
+  const feed=sessions.map((d,i)=>({...published,id:i.toString(16).padStart(16,'0'),target_date:d,actual_date:d,
+    started_at:d+' 18:30:00',finished_at:d+' 20:00:00',published_at:d+' 20:00:00',gaps:[]}))
+  feed[0].counts={priced:2000,missing:1}
+  feed[1].finished_at=feed[1].published_at=feed[1].target_date+' 20:00:01'
+  feed[2].status='failed'
+  feed[2].reason='stale'
+  feed[3].status='failed'
+  feed[3].reason='interrupted'
+  writeFileSync(file,JSON.stringify({...saved,jobs:feed.concat(saved.jobs)}))
+  await launch(false,false)
+  const full=await observation()
+  assert.equal(full.rows.length,20)
+  assert.equal(full.complete,true)
+  assert.equal(full.days,20)
+  assert.equal(full.on_time,16)
+  assert.equal(full.late,4)
+  assert.equal(full.recovered,1)
+  assert.match(full.rows[0].reason,/缺价/)
+  assert.equal(full.rows[1].delay_seconds,1)
+  assert.match(full.rows[2].reason,/来源尚未/)
+  assert.match(full.rows[3].reason,/服务中断/)
+  assert.equal(full.rows[19].date,'2025-11-03')
+  clock('2028-01-03 20:00:00')
+  assert.equal((await observation()).rows.length,0) // no extrapolation over an unverified calendar
+  await stop()
+  clock('2025-11-28 20:00:00')
+  const unrelated={...feed[0],scope:'pilot',gaps:[sessions[1]]}
+  writeFileSync(file,JSON.stringify({...saved,jobs:[unrelated],gaps:{[sessions[1]]:unrelated.id}}))
+  await launch(false,false)
+  const scoped=await observation()
+  assert.equal(scoped.scope,'sse_a')
+  assert.equal(scoped.days,0,'pilot gaps must not count against the full-market feed')
+  await stop()
+  console.log('PASS: daily recovery, stale close, timed retry, deduplication, holidays, disclosure cutoff, rate limit, rollback, gaps, journal, 20-session observation')
 }finally{
   await stop()
   rmSync(home,{recursive:true,force:true,maxRetries:3})

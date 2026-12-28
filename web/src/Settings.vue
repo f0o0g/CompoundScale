@@ -3,6 +3,7 @@ import {onMounted,ref,reactive} from 'vue'
 import {api,errorText,num,type Session,type Screen,type Budget,type Job} from './api'
 import Integrations from './Integrations.vue'
 import UpdateConsole from './UpdateConsole.vue'
+import SourceTrial from './SourceTrial.vue'
 defineProps<{session:Session;job:Job;data?:Screen;busy:boolean}>()
 defineEmits<{refresh:[];retry:[id:string];manage:[];deepseek:[configured:boolean]}>()
 const budget=ref<Budget>(),limit=ref<number|string>(''),message=ref(''),saving=ref(false)
@@ -26,6 +27,7 @@ onMounted(()=>update())
     <button v-if="session.can_manage_notes" @click="$emit('manage')"><Ico name="notes"/>笔记管理<Ico name="next"/></button>
   </div>
   <UpdateConsole :job="job" :busy="busy" :data="data" @refresh="$emit('refresh')" @retry="$emit('retry',$event)"/>
+  <SourceTrial v-if="session.username==='owner'" :job="job"/>
   <Integrations v-if="session.username==='owner'" @deepseek="$emit('deepseek',$event)"/>
   <div class="panel stack">
       <div class="edge"><h2>DeepSeek 月度预算</h2><span class="tag">{{session.deepseek_enabled?'已配置':'仅模拟'}}</span></div>

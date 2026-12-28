@@ -216,7 +216,7 @@ onUnmounted(()=>{
   <main v-else-if="!session" class="login">
     <section class="welcome">
       <div class="brand"><img src="/mark.svg" alt="">CompoundScale</div>
-      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.3</span>
+      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.4</span>
         <h1>从每一笔数据，<br>看清企业价值。</h1><p>沪市 A 股 · 历史估值与基本面研究</p>
       </div>
       <svg viewBox="0 0 600 190" aria-hidden="true" class="terrain">
@@ -287,7 +287,7 @@ onUnmounted(()=>{
       <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing"
         :full="data?.universe_kind==='sse_a'" :release="job.current_release_id||data?.release_id||''" @published="historyPublished"/>
     </main>
-    <footer class="shell"><span>CompoundScale　/　V1.3</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
+    <footer class="shell"><span>CompoundScale　/　V1.4</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
   </template>
 </template>
 <style scoped>

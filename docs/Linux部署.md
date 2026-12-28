@@ -50,7 +50,7 @@ sh ops/linux-build.sh
 ls -l build/compoundscale web/dist/index.html .venv/bin/python
 ```
 
-脚本会创建 Python 虚拟环境、安装采集依赖、构建网页和后端，再运行 CTest、Python 单元测试及两组 Node.js 测试。确认脚本成功退出后再继续。脚本固定开启 PostgreSQL 支持，因此文件模式也需安装 `libpq-dev`。内存不足时用 `CS_BUILD_JOBS=1 sh ops/linux-build.sh` 重试。
+脚本会创建 Python 虚拟环境、安装采集依赖、构建网页和后端，再运行 CTest、Python 单元测试及三组 Node.js 测试，含 V1.4 的离线授权与回退演练。确认脚本成功退出后再继续。脚本固定开启 PostgreSQL 支持，因此文件模式也需安装 `libpq-dev`。内存不足时用 `CS_BUILD_JOBS=1 sh ops/linux-build.sh` 重试。
 
 ## 4. 创建服务账号并选择存储方式
 
@@ -95,6 +95,8 @@ sudo cat /var/lib/compoundscale/private/owner.key
 ## 全市场采集
 
 在 `/etc/compoundscale.env` 中设置 `CS_UNIVERSE=sse_a`，这是网页和定时采集的默认范围。保留原实例，首次全市场刷新会合并原有行情并补取最多十一年的年报。不要长期设置 `CS_BATCH`。若需保留试点环境，另建独立数据目录、数据库和端口，用 `CS_UNIVERSE=pilot`。服务拒绝用试点刷新覆盖已发布的全市场批次。
+
+云端部署请保留示例中的 `CS_CLOUD=1`，包括仅通过 SSH 隧道访问的实例。旧服务器升级时也请补上这一项。[V1.4 数据源评估](V1.4.md)会要求候选文件明确具备云端使用许可。网页候选文件上限为 10 MiB，若使用反向代理，需为 `/api/v1/source-trial` 留出 JSON 封装空间，服务端请求体上限为 11 MiB。试用原件另行保存在授权范围内的私有目录中。
 
 检查云机能否出站访问上交所股票名单、收盘服务（`yunhq.sse.com.cn:32042`）、东方财富和中证指数文件。保留原始批次与发布快照所需空间。2026-12-25 本地首次全量核验目录约 102 MiB，另有数据库或本地快照占用。后续批次大小会随累积历史变化，应监控磁盘和数据库增长。
 

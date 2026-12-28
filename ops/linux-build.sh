@@ -11,3 +11,4 @@ ctest --test-dir build --output-on-failure
 .venv/bin/python -m unittest discover -s tests -p '*_test.py'
 node tests/smoke.mjs
 node tests/notes.mjs
+node tests/v14.mjs build/compoundscale .venv/bin/python

@@ -1,0 +1,40 @@
+{
+  "format": "records",
+  "provider": "合成演练",
+  "captured_at": "2025-11-01 12:00:00",
+  "terms": {
+    "reference": "仅用于离线功能演练。数值、费用、时效及授权均为合成示例，不代表真实数据或供应商承诺。",
+    "personal": true,
+    "cloud": true,
+    "retention": true,
+    "export": true,
+    "multi_user": false,
+    "annual_cny": 0,
+    "delay_minutes": 15,
+    "requests_per_minute": 10,
+    "saved_minutes": null
+  },
+  "units": {"amount": "万元", "shares": "万股", "price": "CNY/share", "h_price": "HKD/share", "fx": "CNY/HKD"},
+  "securities": [
+    {
+      "code": "600900.SH",
+      "listed": "20031118",
+      "quotes": [{"date": "20251030", "close": 28.46}, {"date": "20251031", "close": 28.1}],
+      "roster": [{"date": "20251031", "member": true}],
+      "shares": [
+        {"date": "20250718", "pub": "20250711", "total": 2446821.7716, "a": 2446821.7716, "h": 0, "other": 0}
+      ],
+      "filings": [
+        {"period": "20250930", "pub": "2025-10-30T19:23", "profit": 2819287.449495, "equity": 22110582.466031},
+        {"period": "20250930", "pub": "2025-10-31 15:00:01", "profit": 2819287.45, "equity": 22110582.466031}
+      ],
+      "dividends": [
+        {"id": "600900-2024-FY", "year": 2024, "ex": "20250718", "pub": "20250711", "per_ten": 7.33}
+      ],
+      "operations": [
+        {"period": "20250930", "pub": "2025-10-30 19:23:00", "field": "generation", "value": 2000, "unit": "亿千瓦时", "scope": "合并口径，前三季度累计"},
+        {"period": "20250930", "pub": "2025-10-30 19:23:00", "field": "weighted_shares", "value": 2446821.7716, "unit": "万股", "scope": "前三季度普通股加权平均数"}
+      ]
+    }
+  ]
+}

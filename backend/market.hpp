@@ -12,6 +12,7 @@ struct Market {
     std::string version,updated,mode;
     explicit Market(json batch, std::string updated_at, std::string kind);
     bool member(const json& company,const std::string& day) const;
+    bool in_screen(const json& company,const std::string& day) const;
     json member_dates(const std::string& code) const;
     json coverage(std::string start,std::string end) const;
     json screens(const std::string& date, bool annual, bool whole, bool index) const;
@@ -30,4 +31,5 @@ const json* dividend_review(const json& company,const std::string& day,const std
 std::string publication_key(std::string pub);
 bool priced_quote(const json& quote);
 bool valid_date(const std::string& date);
+bool published(const std::string& timestamp);
 }
