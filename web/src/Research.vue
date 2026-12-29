@@ -2,6 +2,8 @@
 import {computed,ref,watch,reactive} from 'vue'
 import {api,num,errorText,type Stock,type Session,type Budget} from './api'
 import Industry from './Industry.vue'
+import FiscalWorkbench from './FiscalWorkbench.vue'
+import type {FiscalLink} from './fiscal'
 import StockStatistics from './StockStatistics.vue'
 import LensLab from './LensLab.vue'
 import type {Lens,DocumentInfo as Doc} from './lens'
@@ -11,10 +13,11 @@ interface Preview {fingerprint:string;prompt:string;estimate:number;remaining:nu
 type Inputs=Record<string,string|number|null>
 interface Run{id:string;code:string;year:number;quarters?:number;industry_mode?:number;release_id?:string;cutoff:string;skill_id:string;status:string;analysis?:string;assumptions?:Inputs;inputs?:Inputs;source?:string;report?:string;version?:number;mode?:string;forecasts?:{version:number;report:string}[]}
 const props=defineProps<{stocks:Stock[];release:string;context:{code:string;date:string;release:string;seq:number;stats:boolean};session:Session;active:boolean;date:string}>()
-defineEmits<{value:[prediction:IndustryAnchor]}>()
+defineEmits<{value:[prediction:IndustryAnchor];fiscal:[link:FiscalLink]}>()
 const industry=ref<InstanceType<typeof Industry>>()
+const fiscal=ref<InstanceType<typeof FiscalWorkbench>>()
 const lab=ref<InstanceType<typeof LensLab>>(),lenses=ref<Lens[]>([])
-defineExpose({canLeave:()=>lab.value?.canLeave()!==false&&industry.value?.canLeave()!==false})
+defineExpose({canLeave:()=>lab.value?.canLeave()!==false&&industry.value?.canLeave()!==false&&fiscal.value?.canLeave()!==false})
 const panel=ref(props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens')
 const statistics=ref<InstanceType<typeof StockStatistics>>()
 const initialRelease=computed(()=>props.context.release||props.release)
@@ -74,13 +77,14 @@ const symbols=computed(()=>{
 watch(code,()=>{if(!run.value&&['hydro','aluminum','earnings',''].includes(skill.value))skill.value=preferredSkill()})
 // Each tool stays mounted to preserve its edits. Apply a new detail selection
 // once per tool, when it is opened, including transfers to an already open lab.
-const applied={stats:props.context.seq,industry:props.context.seq,lens:props.context.seq}
-function choosePanel(next:'stats'|'industry'|'lens'|'skill'){
+const applied={stats:props.context.seq,industry:props.context.seq,lens:props.context.seq,fiscal:props.context.seq}
+function choosePanel(next:'stats'|'industry'|'lens'|'skill'|'fiscal'){
   const entry=props.context
   if(next!=='skill'&&entry.code&&entry.seq!==applied[next]){
     if(next==='stats'&&statistics.value?.selectStock(entry.code,entry.date,entry.release)===false)return
     if(next==='industry'&&companyNames[entry.code]&&industry.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
     if(next==='lens'&&lab.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
+    if(next==='fiscal'&&fiscal.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
     applied[next]=entry.seq
   }
   panel.value=next
@@ -175,6 +179,7 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
  <div class="toggle research-tabs" role="group" aria-label="研究工具">
    <button :aria-pressed="panel==='lens'" @click="choosePanel('lens')">流派研究</button>
    <button :aria-pressed="panel==='industry'" @click="choosePanel('industry')">行业预测</button>
+   <button :aria-pressed="panel==='fiscal'" @click="choosePanel('fiscal')">单财年预测</button>
    <button :aria-pressed="panel==='skill'" @click="choosePanel('skill')">资料与 Skill</button>
    <button :aria-pressed="panel==='stats'" @click="choosePanel('stats')">个股统计</button>
  </div>
@@ -186,6 +191,9 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
   :session="props.session" :busy="busy" :budget="budget" :docs="docs" :code="props.context.code" :date="props.context.date||props.date"
   @load-doc="showParts" @upload="upload($event,false)" @refresh="act(update)" @added="lenses.push($event)"/>
 <Industry ref="industry" v-show="panel==='industry'" :code="props.context.code" :date="props.context.date||props.date" :release="initialRelease" @value="$emit('value',$event)" @skill="assist"/>
+<FiscalWorkbench ref="fiscal" v-show="panel==='fiscal'" :active="panel==='fiscal'&&props.active"
+  :code="props.context.code" :date="props.context.date||props.date" :release="initialRelease"
+  :session="props.session" :stocks="props.stocks" @value="$emit('fiscal',$event)" @uploaded="addDocument"/>
 <fieldset v-show="panel==='skill'" class="stack" :disabled="busy">
  <div class="edge"><small>本月可用 ¥ {{num(budget?.remaining,4)}}</small><button :disabled="busy" @click="fresh"><Ico name="plus"/>新建研究</button></div>
  <p v-if="error" role="alert" class="notice">{{error}}</p>
@@ -276,6 +284,6 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
 </fieldset>
 </template>
 <style scoped>
-.research-tabs{width:min(100%,465px);margin:0;flex-wrap:wrap}
-@media(max-width:410px){.research-tabs button{flex-basis:45%}}
+.research-tabs{width:min(100%,550px);margin:0;flex-wrap:wrap}
+@media(max-width:450px){.research-tabs button{flex-basis:30%}}
 </style>

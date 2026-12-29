@@ -148,13 +148,16 @@ async function archive(action:'GET'|'POST'|'DELETE',id=''){
 onMounted(async()=>{
   if(props.replay)restore(props.replay)
   await archive('GET')
-  if(props.anchor&&!dirty.value&&!form.value.example){
+  if(props.anchor&&!props.replay&&!dirty.value&&!form.value.example){
     const p=props.anchor
-    form.value.eps=entry(p.eps)
-    form.value.terminal_eps=p.eps>0?entry(p.eps):''
-    form.value.pe=p.eps>0&&rolling.close!=null?entry(rolling.close/p.eps):''
-    form.value.annual=entry(p.dps)
-    note.value='已带入 '+p.year+' 年行业预测 v'+p.version+'。按预测 EPS 和预计股息持平初始化，末年价值请独立核实。'
+    if(p.code!==code||p.date!==date||p.release!==release){
+      archiveError.value='行业预测与当前证券、日期或批次不匹配。'
+      return
+    }
+    form.value.terminal_eps=''
+    form.value.pe=''
+    form.value.annual=''
+    note.value='关联 '+p.year+' 年行业预测 v'+p.version+'，EPS '+num(p.eps,4)+' 元，DPS '+num(p.dps,4)+' 元。基期保留年报实绩。'
     memo.value=note.value+' 预测编号 '+p.id
   }
 })
@@ -258,7 +261,7 @@ function exportNote(){
             </div>
           </fieldset>
         </div>
-        <small v-if="!form.example&&props.anchor&&memo.includes(props.anchor.id)">初始末年 EPS 与股息沿用行业预测，末年 PE 暂按参考股价除以预测 EPS 计算。请按持有期单独估计末年盈利和市盈率。</small>
+        <small v-if="!form.example&&props.anchor&&memo.includes(props.anchor.id)">行业预测仅供单年对照。请独立填写末年 EPS、PE 和持有期分红。按收款日折现请使用「单财年估值」。</small>
         <small v-else-if="!form.example">初始末年 EPS 和 PE 按基期盈利与收盘价估算，年股息默认沿用滚动派现。请按经营预期调整，留意特别分红。</small>
         <div class="stack divided">
           <h2>持有回报门槛</h2>

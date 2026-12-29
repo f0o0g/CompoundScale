@@ -216,7 +216,7 @@ inline J upload(J& state,const J& body,const fs::path& dir) {
     int version=1;
     for (const auto& doc:state["documents"])
         if (doc["filename"]==filename) ++version;
-    J doc={{"id",id},{"version",version},{"filename",filename},{"file",stored},{"sha256",sha256(bytes)},
+    J doc={{"id",id},{"version",version},{"filename",filename},{"file",stored},{"sha256",sha256(bytes)},{"uploaded_at",now_cn()},
            {"parts_hash",sha256(extracted)},{"status",parts.empty()?"unreadable":"ready"},
            {"warning",warning},{"count",parts.size()}};
     state["documents"].push_back(doc);

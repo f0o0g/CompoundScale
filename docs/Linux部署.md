@@ -50,7 +50,7 @@ sh ops/linux-build.sh
 ls -l build/compoundscale web/dist/index.html .venv/bin/python
 ```
 
-脚本会创建 Python 虚拟环境、安装采集依赖、构建网页和后端，再运行 CTest、Python 单元测试及三组 Node.js 测试，含 V1.4 的离线授权与回退演练。确认脚本成功退出后再继续。脚本固定开启 PostgreSQL 支持，因此文件模式也需安装 `libpq-dev`。内存不足时用 `CS_BUILD_JOBS=1 sh ops/linux-build.sh` 重试。
+脚本会创建 Python 虚拟环境、安装采集依赖、构建网页和后端，再运行 CTest、Python 单元测试及四组 Node.js 测试，含 V1.4 的离线授权与回退演练、V1.5 的单财年预测与文件恢复。确认脚本成功退出后再继续。脚本固定开启 PostgreSQL 支持，因此文件模式也需安装 `libpq-dev`。内存不足时用 `CS_BUILD_JOBS=1 sh ops/linux-build.sh` 重试。
 
 ## 4. 创建服务账号并选择存储方式
 

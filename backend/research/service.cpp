@@ -4,6 +4,7 @@
 #include "forecast.hpp"
 #include "industry.hpp"
 #include "lens_flow.hpp"
+#include "fiscal_ai.hpp"
 #include "market.hpp"
 
 namespace cs::research_impl {
@@ -68,6 +69,14 @@ static string instructions(const J& run){
 }
 
 static string prompt(J& s,const J& run,const J& selection,const fs::path& dir,J* sources=nullptr) {
+    if(run.value("kind","")=="fiscal"){
+        const auto message=fiscal_prompt(run);
+        for(auto provider:{"deepseek","tushare"}){
+            const auto secret=credentials(dir,provider).key;
+            check(secret.empty()||message.find(secret)==string::npos,"选段含服务凭据，请移除后重新预览");
+        }
+        return message;
+    }
     const auto& skill=by_id(s["skills"],run["skill_id"]);
     for (const auto& other:s["skills"])
         check(is_lens(skill)!=is_lens(other)||skill["name"]!=other["name"] || skill["version"]>=other["version"],"Skill 已更新，请重新选择新版本");
@@ -117,9 +126,9 @@ static string prompt(J& s,const J& run,const J& selection,const fs::path& dir,J*
            "assumptions 内填以下数值字段，无从判断填 null。金额均为人民币亿元。q4 前缀代表剩余期间的合计。"+instructions(run)+"\n"+content.dump(2);
 }
 
-static J packet(const string& message) {
+static J packet(const string& message,const J& run) {
     return {{"model","deepseek-flash"},{"response_format",{{"type","json_object"}}},
-            {"thinking",{{"type","disabled"}}},{"max_tokens",4096},
+            {"thinking",{{"type","disabled"}}},{"max_tokens",run.value("max_tokens",4096)},
             {"messages",J::array({{{"role","user"},{"content",message}}})}};
 }
 static J preview(J& s,J& run,const J& body,const fs::path& dir) {
@@ -128,14 +137,20 @@ static J preview(J& s,J& run,const J& body,const fs::path& dir) {
     auto mode=body.value("mode",string("mock"));
     check(mode=="mock" || mode=="live","请选择模拟或手动调用");
     auto text=prompt(s,run,body,dir);
-    auto payload=packet(text).dump();
+    auto envelope=packet(text,run);
+    auto payload=envelope.dump();
     // https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
     // Reserve peak rates with no cache discount and a maximum output allowance.
-    Amount estimate=mode=="mock" ? 0 : 2*(Amount(payload.size())+128)+8*4096;
-    J selection={{"selections",body.value("selections",J::array())},{"notes",field(body,"notes",16000,false)}};
+    Amount estimate=mode=="mock" ? 0 : 2*(Amount(payload.size())+128)+8*envelope.at("max_tokens").get<Amount>();
+    J selection=run.value("kind","")=="fiscal"?run.at("selection"):
+        J{{"selections",body.value("selections",J::array())},{"notes",field(body,"notes",16000,false)}};
     string fingerprint=sha256(random_token()+run["id"].dump()+mode+payload+selection.dump());
     J p={{"mode",mode},{"prompt",text},{"fingerprint",fingerprint},{"estimate",estimate/1e6},
          {"remaining",budget(s,dir)["remaining"]},{"packet_hash",sha256(payload)},{"selection",selection}};
+    if(run.value("kind","")=="fiscal"){
+        p.update({{"purpose",run.at("purpose")},{"model",envelope.at("model")},{"snapshot_id",run.at("snapshot_id")},
+                  {"skill_id",run.at("skill_id")},{"skill_version",run.at("skill_version")}});
+    }
     if(mode=="live")p["key_revision"]=credentials(dir,"deepseek").revision;
     run["preview"]=p;
     run["status"]="preview";
@@ -157,7 +172,8 @@ static J transmit(const fs::path& dir,const string& payload,const string& key) {
     return J::parse(response);
 }
 
-static J send(J& s,J& run,const J& body,const fs::path& dir,const std::function<void()>& persist,const ProviderCall& call) {
+static J send(J& s,J& run,const J& body,const fs::path& dir,const std::function<void()>& persist,const ProviderCall& call,
+              const J* fiscal=nullptr) {
     check(body.value("confirmed",false),"发送前须人工确认完整预览");
     string id=field(body,"request_id"), fp=field(body,"fingerprint");
     for(const auto& r:s["requests"]) if (r["request_id"]==id) {
@@ -169,7 +185,7 @@ static J send(J& s,J& run,const J& body,const fs::path& dir,const std::function<
     auto& p=run["preview"];
     const string mode=p["mode"], code=run["code"];
     J evidence;
-    auto payload=packet(prompt(s,run,p["selection"],dir,&evidence)).dump();
+    auto payload=packet(prompt(s,run,p["selection"],dir,&evidence),run).dump();
     check(p["packet_hash"]==sha256(payload) && body.value("mode",mode)==mode,"内容或模式已改变，请重新预览");
     auto balance=budget(s,dir);
     auto anticipated=money(p["estimate"]);
@@ -178,7 +194,12 @@ static J send(J& s,J& run,const J& body,const fs::path& dir,const std::function<
                {"mode",mode},{"status","pending"},{"reserved",anticipated},{"time",now_cn()},{"preview",p}};
     J answer={{"analysis","本地模拟，仅演示流程，未向 DeepSeek 发送资料。下列数值为验收样例，请用实际资料核实或修改。\n"+schema(code)},
               {"assumptions",example(code)}};
-    if(is_lens(run)){
+    if(fiscal){
+        request["snapshot_id"]=run.at("snapshot_id");
+        request["code"]=run.at("code");
+        request["purpose"]=run.at("purpose");
+        if(mode=="mock")answer=fiscal_result(*fiscal,run,nullptr);
+    }else if(is_lens(run)){
         answer=J::object();
         if(mode=="mock")answer=lens_result(by_id(s["skills"],run.at("skill_id")),evidence,nullptr);
     }else if(run.contains("industry_mode")){
@@ -206,8 +227,10 @@ static J send(J& s,J& run,const J& body,const fs::path& dir,const std::function<
             record["charged"]=tokens*2+out*8;
             record["status"]="estimated";
             const auto raw=response.at("choices").at(0).at("message").at("content").get<string>();
-            auto model=J::parse(raw);
-            if(is_lens(run)){
+            auto model=J::parse(raw,nullptr,!fiscal);
+            if(fiscal){
+                answer=fiscal_result(*fiscal,run,model);
+            }else if(is_lens(run)){
                 check(model.is_object(),"模型回复格式不正确");
                 answer=lens_result(by_id(s["skills"],run.at("skill_id")),evidence,model);
             }else{
@@ -247,13 +270,95 @@ static J send(J& s,J& run,const J& body,const fs::path& dir,const std::function<
         s["requests"].push_back(request);
     }
     answer["request_id"]=id; answer["mode"]=mode; answer["status"]="review";
+    answer["analyzed_at"]=now_cn();
+    if(fiscal){
+        // Old statistics projects dereference requests.result via runs. Keep
+        // fiscal originals in their own archive and only share the ledger.
+        const auto& record=s.at("requests").back();
+        auto& originals=s.at("fiscal_ai");
+        bool first=mode=="live"&&run.at("purpose")=="analysis"&&answer.at("valid")==true;
+        for(const auto& old:originals)
+            if(old.at("snapshot_id")==run.at("snapshot_id")&&old.value("first_valid",false))first=false;
+        answer.update({{"id",id},{"fingerprint",fp},{"first_valid",first},{"model",p.at("model")},
+                       {"saved_at",answer.at("analyzed_at")},{"sequence",s.at("requests").size()},
+                       {"estimate",p.at("estimate")},{"charged",record.at("charged").get<Amount>()/1e6},
+                       {"billing",record.at("status")},{"usage",record.value("usage",J::object())}});
+        originals[id]=answer;
+        run["status"]="review";
+        return answer;
+    }
     if(is_lens(run)){
         answer["evidence"]=std::move(evidence);
-        answer["analyzed_at"]=now_cn();
     }
     run.update(answer);
     s["requests"].back()["result"]=answer;
     return answer;
+}
+
+static J fiscal_dispatch(J& s,const string& action,const J& body,const J& context,const fs::path& dir,
+                         const std::function<void()>& persist,const ProviderCall& call){
+    const string snapshot=field(context,"snapshot_id");
+    if(action=="checklist")return fiscal_checklist(context);
+    initialize(s);
+    if(!s.contains("fiscal_ai"))s["fiscal_ai"]=J::object();
+    if(!s.contains("fiscal_ai_runs"))s["fiscal_ai_runs"]=J::array();
+    const auto& originals=s.at("fiscal_ai");
+    auto& active=s.at("fiscal_ai_runs");
+    if(action=="history"){
+        J list=J::array();
+        for(const auto& item:originals)if(item.at("snapshot_id")==snapshot)list.push_back(item);
+        std::sort(list.begin(),list.end(),[](const J& a,const J& b){return a.at("sequence")>b.at("sequence");});
+        return {{"runs",std::move(list)}};
+    }
+    if(action=="preview"){
+        for(auto it=active.begin();it!=active.end();){
+            if(it->at("snapshot_id")==snapshot){
+                check(it->at("status")!="pending","上次请求尚待核账，不能重复发送");
+                it=active.erase(it);
+            }else if(it->at("status")=="draft"||it->at("status")=="review")it=active.erase(it);
+            else ++it;
+        }
+        auto run=fiscal_run(context,body);
+        run["id"]="fiscal-"+random_token();
+        auto result=preview(s,run,body,dir);
+        active.push_back(std::move(run));
+        return result;
+    }
+    check(action=="send"||action=="cancel","未知的财年研究操作");
+    const auto fp=field(body,"fingerprint");
+    if(action=="send"){
+        const auto id=field(body,"request_id");
+        if(originals.contains(id)){
+            const auto& old=originals.at(id);
+            check(body.value("confirmed",false)&&old.at("snapshot_id")==snapshot&&old.at("fingerprint")==fp,
+                  "请求编号已用于其他版本");
+            return old;
+        }
+    }
+    for(auto& run:active){
+        if(run.at("status")!="preview"||run.at("preview").at("fingerprint")!=fp)continue;
+        // Consume even a declined, stale or unaffordable authorization. A
+        // timeout instead stays pending through process restarts.
+        run["status"]="draft";
+        check(run.at("snapshot_id")==snapshot,"资料版本已变更，请重新预览");
+        if(action=="cancel"){
+            run.erase("preview");
+            return {{"cancelled",true}};
+        }
+        const auto& selection=run.at("selection");
+        for(const auto& [key,value]:selection.items())
+            check(!body.contains(key)||body.at(key)==value,"选择或模型已改变，请重新预览");
+        auto fresh=fiscal_run(context,selection);
+        run.update(fresh);
+        run["status"]="preview";
+        try{
+            return send(s,run,body,dir,persist,call,&context);
+        }catch(...){
+            if(run.at("status")=="preview")run["status"]="draft";
+            throw;
+        }
+    }
+    throw std::runtime_error("授权失效，请重新预览");
 }
 
 static J dispatch(J& s,const string& method,const string& path,const J& body,
@@ -294,8 +399,12 @@ static J dispatch(J& s,const string& method,const string& path,const J& body,
         auto actual=money(body.at("actual"));
         for(auto& req:s["requests"]) if (req.at("request_id")==id) {
             check(req["status"]=="pending" || req["status"]=="estimated","该请求无需重复核账");
-            auto& run=by_id(s["runs"],req["run_id"]);
-            if(req["status"]=="pending") run["status"]="draft";
+            if(req["status"]=="pending"){
+                auto& rows=s[req.contains("snapshot_id")?"fiscal_ai_runs":"runs"];
+                by_id(rows,req["run_id"])["status"]="draft";
+            }
+            if(req.contains("snapshot_id")&&s.at("fiscal_ai").contains(id))
+                s["fiscal_ai"][id].update({{"billing","settled"},{"charged",actual/1e6}});
             req["status"]="settled";
             req["charged"]=actual;
             return budget(s,dir);
@@ -381,6 +490,19 @@ static J dispatch(J& s,const string& method,const string& path,const J& body,
 } // namespace cs::research_impl
 
 namespace cs {
+json fiscal_ai(json& state,const std::string& action,const json& body,const json& context,
+               const std::string& dir,const std::function<void()>& persist,const ProviderCall& call){
+    try{
+        return research_impl::fiscal_dispatch(state,action,body,context,fs::path(dir),persist,call);
+    }catch(const json::exception&){
+        return {{"error","请检查所选研究资料和字段格式"}};
+    }catch(const fs::filesystem_error&){
+        return {{"error","无法读写研究资料，请检查私有目录"}};
+    }catch(const std::exception& e){
+        return {{"error",e.what()}};
+    }
+}
+
 nlohmann::json research(nlohmann::json& s,const std::string& method,const std::string& path,
                          const nlohmann::json& body,const std::string& dir,const std::function<void()>& persist,
                          const nlohmann::json& market_evidence,const ProviderCall& call) {

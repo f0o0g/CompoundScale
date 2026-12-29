@@ -12,3 +12,4 @@ ctest --test-dir build --output-on-failure
 node tests/smoke.mjs
 node tests/notes.mjs
 node tests/v14.mjs build/compoundscale .venv/bin/python
+node tests/v15.mjs build/compoundscale .venv/bin/python

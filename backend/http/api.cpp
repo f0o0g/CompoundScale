@@ -8,6 +8,7 @@
 #include "valuation/plans.hpp"
 #include "valuation/liquidity.hpp"
 #include "research/service.hpp"
+#include "research/fiscal.hpp"
 #include "research/integrations.hpp"
 #include "research/statistics.hpp"
 #include "research/industry.hpp"
@@ -199,6 +200,22 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
             return respond(res,app.portfolio(section,payload(r,path)));
         }
         return error(res,405,"请使用查询或提交修改");
+    }
+    if(path.starts_with("/fiscal/")){
+        if(user!="owner")return error(res,403,"仅本人可使用单财年研究");
+        const auto action=path.substr(8);
+        if(r.method!="POST"&&!(r.method=="GET"&&(action=="versions"||action=="context")))
+            return error(res,405,"不支持该研究操作");
+        if(action=="price"&&r.body.size()>16384)return error(res,422,"估值参数过大，请将原文留在预测记录中");
+        json body=r.method=="POST"?payload(r,path):json{{"code",param(r,"code")},{"date",param(r,"date")},
+            {"release_id",param(r,"release_id")},{"period",param(r,"period")}};
+        auto market=app.market(action=="versions"||action=="review"||action=="price"?"":body.value("release_id",""));
+        std::lock_guard guard(app.research_mutex);
+        auto working=app.state;
+        auto persist=[&]{app.store.save(working);app.state=working;};
+        auto result=fiscal(*market,working,action,body,app.store.dir/"private",persist);
+        if(working!=app.state)persist();
+        return respond(res,result,result.contains("error")?422:200);
     }
     if(path.starts_with("/industry/")){
         if(user!="owner")return error(res,403,"仅本人可使用行业研究");

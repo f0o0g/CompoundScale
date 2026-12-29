@@ -7,6 +7,7 @@ import DetailView from './DetailView.vue'
 import ValuationCenter from './ValuationCenter.vue'
 import Research from './Research.vue'
 import type {IndustryAnchor} from './industry'
+import type {FiscalLink} from './fiscal'
 import Settings from './Settings.vue'
 import HistoryCoverage from './HistoryCoverage.vue'
 import Notes from './Notes.vue'
@@ -14,7 +15,7 @@ import Portfolio from './Portfolio.vue'
 import type {Plan} from './forecast'
 
 const tabs = [{key:'screen',name:'股票筛选'},{key:'chart',name:'估值中心'},{key:'book',name:'研究工作台'},{key:'portfolio',name:'我的组合'},{key:'notes',name:'笔记'},{key:'gear',name:'设置与任务'}]
-const valuation=ref<{code:string;date:string;anchor?:IndustryAnchor;release?:string}>()
+const valuation=ref<{code:string;date:string;anchor?:IndustryAnchor;release?:string;fiscal?:FiscalLink}>()
 const portfolio=ref<InstanceType<typeof Portfolio>>()
 const detailSource=ref<{date:string;release:string;basis:Basis;metric?:Key}>()
 const toast=ref(''),addedCode=ref('')
@@ -197,6 +198,12 @@ function valuePrediction(anchor:IndustryAnchor){
   }else valuation.value={code:anchor.code,date:anchor.date,anchor}
   void go('chart')
 }
+function valueFiscal(link:FiscalLink){
+  if(center.value){
+    if(!center.value.openFiscal(link))return
+  }else valuation.value={code:link.code,date:link.date,release:link.release_id,fiscal:link}
+  void go('chart')
+}
 onMounted(()=>{
   window.addEventListener('expired',expired)
   document.addEventListener('visibilitychange',onVisible)
@@ -216,7 +223,7 @@ onUnmounted(()=>{
   <main v-else-if="!session" class="login">
     <section class="welcome">
       <div class="brand"><img src="/mark.svg" alt="">CompoundScale</div>
-      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.4</span>
+      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.5</span>
         <h1>从每一笔数据，<br>看清企业价值。</h1><p>沪市 A 股 · 历史估值与基本面研究</p>
       </div>
       <svg viewBox="0 0 600 190" aria-hidden="true" class="terrain">
@@ -275,10 +282,10 @@ onUnmounted(()=>{
       <div v-if="code" v-show="tab==='screen'">
         <DetailView ref="detailPanel" :key="code+revision" :code="code" :release="detailSource?.release||data?.release_id" :initial-date="detailSource?.date||data?.date||date" :initial-view="detailSource?'a':view" :basis="detailSource?.basis||basis" :initial-metric="detailSource?.metric" :from-portfolio="!!detailSource" :watched="portfolio?.codes.includes(code)" :saving="!portfolio?.ready" @favorite="portfolio?.toggle(code)" @rules="portfolioPage('watch',code)" @back="go('screen')" @research="startResearch" @valuation="go('chart')"/>
       </div>
-      <ValuationCenter v-if="valuation" v-show="tab==='chart'" ref="center" :initial="valuation" :latest-release="job.current_release_id||data?.release_id" :return-to="code" @back="go('screen')" @alert="p=>portfolioPage('watch',p.code,p)"/>
+      <ValuationCenter v-if="valuation" v-show="tab==='chart'" ref="center" :initial="valuation" :stocks="data?.rows||[]" :session="session" :active="tab==='chart'" :latest-release="job.current_release_id||data?.release_id" :return-to="code" @back="go('screen')" @alert="p=>portfolioPage('watch',p.code,p)"/>
       <Portfolio ref="portfolio" v-show="tab==='portfolio'" :active="tab==='portfolio'" :release="data?.release_id||''" @notify="notify" @open="portfolioDetail" @valuation="portfolioValue"/>
       <div v-if="openedResearch" v-show="tab==='book'">
-        <Research ref="researchPanel" :session="session" :context="research" :active="tab==='book'" :stocks="data?.rows||[]" :release="data?.release_id||''" :date="data?.date||date" @value="valuePrediction"/>
+        <Research ref="researchPanel" :session="session" :context="research" :active="tab==='book'" :stocks="data?.rows||[]" :release="data?.release_id||''" :date="data?.date||date" @value="valuePrediction" @fiscal="valueFiscal"/>
       </div>
       <Notes v-if="tab==='notes'" :owner="session.can_manage_notes" @manage="go('gear',true)"/>
       <Notes v-if="managing" admin @back="go('gear')" @dirty="unsaved=$event" @read="go('notes')"/>
@@ -287,7 +294,7 @@ onUnmounted(()=>{
       <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing"
         :full="data?.universe_kind==='sse_a'" :release="job.current_release_id||data?.release_id||''" @published="historyPublished"/>
     </main>
-    <footer class="shell"><span>CompoundScale　/　V1.4</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
+    <footer class="shell"><span>CompoundScale　/　V1.5</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
   </template>
 </template>
 <style scoped>

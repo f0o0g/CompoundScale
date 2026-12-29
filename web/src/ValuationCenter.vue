@@ -1,19 +1,31 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
-import {api,errorText,num,params,type Screen,type Detail} from './api'
+import {api,errorText,num,params,type Screen,type Detail,type Stock,type Session} from './api'
 import type {Plan} from './forecast'
 import Forecast from './Forecast.vue'
 import StockPicker from './StockPicker.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
+import FiscalWorkbench from './FiscalWorkbench.vue'
+import type {FiscalLink} from './fiscal'
 
 import type {IndustryAnchor} from './industry'
 const anchor=ref<IndustryAnchor>()
-const props=defineProps<{initial:{code:string;date:string;anchor?:IndustryAnchor;release?:string};latestRelease?:string;returnTo:string}>()
+const props=defineProps<{initial:{code:string;date:string;anchor?:IndustryAnchor;release?:string;fiscal?:FiscalLink};latestRelease?:string;returnTo:string;stocks:Stock[];session:Session;active:boolean}>()
 defineEmits<{back:[];alert:[plan:Plan]}>()
 const screen=ref<Screen>(),stock=ref<Detail>(),replay=ref<Plan>(),editor=ref<InstanceType<typeof Forecast>>()
 const busy=ref(false),error=ref(''),generation=ref(0)
+const fiscal=ref<InstanceType<typeof FiscalWorkbench>>(),single=ref(!!props.initial.fiscal)
 let request=0
-function canLeave(){return editor.value?.canLeave()??true}
+function canLeave(){return editor.value?.canLeave()!==false&&fiscal.value?.canLeave()!==false}
+function openFiscal(link:FiscalLink){
+  if(fiscal.value?.selectCompany(link.code,link.date,link.release_id,link.id)===false)return false
+  single.value=true
+  return true
+}
+function openMulti(){
+  single.value=false
+  if(!stock.value&&!busy.value)void load(props.initial.code,props.initial.date,props.initial.anchor?.release||props.initial.release,undefined,props.initial.anchor)
+}
 async function load(code:string,date:string,version?:string,plan?:Plan,prediction?:IndustryAnchor){
   const id=++request
   busy.value=true
@@ -35,13 +47,14 @@ async function load(code:string,date:string,version?:string,plan?:Plan,predictio
   finally{if(id===request)busy.value=false}
 }
 function selectCompany(code:string,date:string,version?:string,plan?:Plan,prediction?:IndustryAnchor){
-  if(!plan&&!prediction&&stock.value&&stock.value.code===code&&date===stock.value.date&&version===stock.value.release_id)return true
-  if(!canLeave())return false
+  if(!plan&&!prediction&&stock.value&&stock.value.code===code&&date===stock.value.date&&version===stock.value.release_id){single.value=false;return true}
+  if(editor.value?.canLeave()===false)return false
+  single.value=false
   void load(code,date,version,plan,prediction)
   return true
 }
-defineExpose({canLeave,selectCompany})
-onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.release||props.initial.release,undefined,props.initial.anchor))
+defineExpose({canLeave,selectCompany,openFiscal})
+onMounted(()=>{if(!single.value)openMulti()})
 </script>
 
 <template>
@@ -49,9 +62,13 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
     <div class="titlebar">
       <div class="inline">
         <h1>估值中心</h1>
+        <div class="toggle models" role="group" aria-label="估值期限">
+          <button :aria-pressed="!single" @click="openMulti">多年估值</button>
+          <button :aria-pressed="single" @click="single=true">单财年估值</button>
+        </div>
         <button v-if="returnTo" class="text" @click="$emit('back')"><Ico name="back"/>返回 {{returnTo}} 详情</button>
       </div>
-      <div v-if="screen&&stock" class="inline selectors">
+      <div v-if="screen&&stock&&!single" class="inline selectors">
         <StockPicker :stocks="screen.rows" label="估值公司" :model-value="stock.code" :disabled="busy"
           @update:model-value="selectCompany($event,stock.date,stock.release_id)"/>
         <TradingDayPicker label="估值交易日" :model-value="stock.date" :dates="stock.dates" :disabled="busy"
@@ -59,9 +76,12 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
         <button v-if="stock.date!==screen.dates.at(-1)||latestRelease!==stock.release_id" :disabled="busy" @click="selectCompany(stock.code,'')">回到最新</button>
       </div>
     </div>
-    <div v-if="error" class="notice" role="alert">{{error}} <button class="text" @click="selectCompany(stock?.code||'','')">读取最新交易日</button></div>
-    <div v-if="busy" role="status" class="muted">正在按交易日读取财报、派息与估值历史…</div>
-    <div v-if="stock" class="stack" :class="{loading:busy}" :inert="busy">
+    <FiscalWorkbench ref="fiscal" v-show="single" pricing :active="single&&active"
+      :code="stock?.code||initial.code" :date="stock?.date||initial.date" :release="stock?.release_id||initial.release||''"
+      :session="session" :stocks="stocks" :link="initial.fiscal"/>
+    <div v-if="error&&!single" class="notice" role="alert">{{error}} <button class="text" @click="selectCompany(stock?.code||'','')">读取最新交易日</button></div>
+    <div v-if="busy&&!single" role="status" class="muted">正在按交易日读取财报、派息与估值历史…</div>
+    <div v-if="stock" v-show="!single" class="stack" :class="{loading:busy}" :inert="busy">
       <div v-if="!editor?.example" class="market">
         <div class="inline">
           <strong>{{stock.name}}</strong>
@@ -80,6 +100,7 @@ onMounted(()=>load(props.initial.code,props.initial.date,props.initial.anchor?.r
 </template>
 <style scoped>
 .center,.center>.stack{gap:14px}
+.models{width:194px;margin:0}
 .selectors{margin-left:auto}
 @media(min-width:651px){.selectors>button{order:-1}}
 .market{background:#e4efe7;color:#4a655c;border-radius:10px;padding:12px 18px;font-size:13px;display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
