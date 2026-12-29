@@ -1,4 +1,6 @@
 #include "market/source_trial.hpp"
+#include "market/quotes.hpp"
+#include "market/records.hpp"
 #include <algorithm>
 #include <set>
 
@@ -18,11 +20,6 @@ json value(const json& row,const char* key){
 const json& dated(const json& stock,const char* table,const string& day){
     if(stock.contains(table))for(const auto& row:stock.at(table))if(row.at("date")==day)return row;
     return empty;
-}
-string previous_year(const string& day){
-    auto prior=std::to_string(std::stoi(day.substr(0,4))-1)+day.substr(4);
-    if(!valid_date(prior))prior.replace(8,2,"28");
-    return prior;
 }
 // Choose the visible version before deciding whether an event was cancelled,
 // postponed or moved outside the window. Never resurrect its earlier version.
@@ -225,7 +222,8 @@ struct Comparison {
     }
 
     void quotes(const json& a,const json& b,json& shadow,bool ah){
-        const auto& old=dated(a,"quotes",date);
+        const auto* old=quote_on(a,date);
+        // 候选输入只校验了日期唯一性，不能假设按交易日排序。
         const auto& other=dated(b,"quotes",date);
         auto normalized=[&](json q){
             if(!q.empty()){
@@ -235,7 +233,7 @@ struct Comparison {
             }
             return q;
         };
-        auto x=normalized(old),y=normalized(other);
+        auto x=normalized(old?*old:empty),y=normalized(other);
         auto merged=compare("quotes",date,x,y,{{"status","交易状态",""},{"close","未复权收盘","元/股"}});
         // When a missing A quote was supplied, compare() copied the whole
         // record. Admit its H and FX legs separately only after validating both.
@@ -355,8 +353,7 @@ struct Comparison {
             for(auto key:{"shares","dividends","dividend_reviews","dividend_since","dividend_until"})
                 if(a.contains(key))limited[key]=a.at(key);
             limited["quotes"]=json::array();
-            const auto& q=dated(a,"quotes",date);
-            if(!q.empty())limited["quotes"].push_back(q);
+            if(const auto* q=quote_on(a,date))limited["quotes"].push_back(*q);
             for(const auto& r:a.at("filings"))if(r.at("period")<=period)limited["filings"].push_back(r);
         }
         const auto& reference=period.empty()?a:limited;
@@ -412,16 +409,13 @@ std::vector<const json*> sample(const Index& stocks,const string& size){
 // Compare only days with a complete, point-in-time identity list for the
 // selected cohort. A price, a count, or today's listing is not a past roster.
 struct Coverage {
-    size_t roster_days=0,priced=0,suspended=0,untraded=0,missing=0;
-    void quote(const json& q){
-        if(!q.empty()&&priced_quote(q))++priced;
-        else if(text(q,"status")=="suspended")++suspended;
-        else if(text(q,"status")=="untraded")++untraded;
-        else ++missing;
-    }
+    size_t roster_days=0;
+    QuoteCounts counts;
     json report()const{
-        return {{"roster_days",roster_days},{"member_sessions",priced+suspended+untraded+missing},
-                {"priced",priced},{"suspended",suspended},{"untraded",untraded},{"missing",missing}};
+        auto result=counts.report();
+        result["roster_days"]=roster_days;
+        result["member_sessions"]=counts.total();
+        return result;
     }
 };
 json historical_coverage(const Market& market,const std::vector<const json*>& selected,
@@ -433,10 +427,7 @@ json historical_coverage(const Market& market,const std::vector<const json*>& se
         if(!session(day))continue;
         ++base.roster_days;
         for(const auto* stock:selected)if(market.member(*stock,day)){
-            const auto& quotes=stock->at("quotes");
-            auto it=std::lower_bound(quotes.begin(),quotes.end(),day,
-                [](const json& q,const string& d){return q.at("date").get_ref<const string&>()<d;});
-            base.quote(it!=quotes.end()&&it->at("date")==day?*it:empty);
+            base.counts.add(quote_status(quote_on(*stock,day)));
         }
     }
     std::map<string,size_t> counts;
@@ -458,7 +449,7 @@ json historical_coverage(const Market& market,const std::vector<const json*>& se
         for(const auto& r:c.at("roster")){
             auto day=text(r,"date");
             if(r.at("member")==true&&counts.contains(day)&&counts.at(day)==selected.size())
-                other.quote(find(quotes,day));
+                other.counts.add(quote_status(&find(quotes,day)));
         }
     }
     return {{"sessions",end-market.dates.begin()},{"base",base.report()},{"candidate",other.report()}};

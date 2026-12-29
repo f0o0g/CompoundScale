@@ -1,4 +1,5 @@
 #include "market/disclosures.hpp"
+#include "market/records.hpp"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -92,15 +93,9 @@ json versions(const json& company,const string& day,const string& table,const ch
     });
     return rows;
 }
-string preceding_year(const string& day){
-    auto first=std::to_string(std::stoi(day.substr(0,4))-1)+day.substr(4);
-    if(!valid_date(first))first.replace(8,2,"28");
-    return first;
-}
-json dividend_window(const json& c,const string& day,bool annual){
-    const auto value=valuation(c,day,annual,false);
+json dividend_window(const json& c,const string& day,bool annual,const json& value){
     const auto year=text(value,"period").substr(0,4);
-    const string start=annual?(year.empty()?"":year+"-01-01"):preceding_year(day);
+    const string start=annual?(year.empty()?"":year+"-01-01"):previous_year(day);
     json window={{"start",start},{"end",day},{"amount_a",value.at("evidence").at("yield").at("numerator")},
                  {"reason",value.at("reason").at("yield")},{"dps",value.at("dps_total")},
                  {"dps_reason",value.at("dps_reason")},{"review",nullptr}};
@@ -115,15 +110,16 @@ json disclosures(const Market& market,const string& code,const string& date){
     const auto day=date.empty()?market.dates.back():date;
     if(!std::binary_search(market.dates.begin(),market.dates.end(),day))
         throw std::invalid_argument("无该交易日记录");
-    const auto& stocks=market.data.at("securities");
-    const auto found=std::find_if(stocks.begin(),stocks.end(),[&](const json& c){return c.at("code")==code;});
-    if(found==stocks.end()||!market.member(*found,day))throw std::invalid_argument("当日名录或上市区间不含该证券");
+    const auto* found=market.find_security(code);
+    if(!found||!market.member(*found,day))throw std::invalid_argument("当日名录或上市区间不含该证券");
     const auto& c=*found;
+    const auto values=valuations_on(c,day,false);
     json out={{"code",code},{"name",c.at("name")},{"release_id",market.version},{"date",day},
               {"cutoff_at",day+" 15:00:00"},{"filings",versions(c,day,"filings","period","period")},
               {"shares",versions(c,day,"shares","date","date")},{"dividends",versions(c,day,"dividends","id","ex")},
               {"dividend_reviews",versions(c,day,"dividend_reviews","since","since")},
-              {"rolling",dividend_window(c,day,false)},{"annual",dividend_window(c,day,true)}};
+              {"rolling",dividend_window(c,day,false,values.rolling)},
+              {"annual",dividend_window(c,day,true,values.annual)}};
     const auto* cap=effective_shares(c,day);
     for(auto& row:out.at("shares"))row["current"]=cap&&row.at("date")==cap->at("date")&&row.at("pub")==cap->at("pub");
     auto& gaps=out["gaps"]=json::array();

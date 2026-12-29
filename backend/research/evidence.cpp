@@ -50,9 +50,8 @@ json research_evidence(const Market& market,const string& code,const string& dat
     const string day=date.empty()?market.dates.back():date;
     if(!std::binary_search(market.dates.begin(),market.dates.end(),day))
         throw std::invalid_argument("证据截止日须为该批次中有记录的交易日");
-    const auto& companies=market.data.at("securities");
-    auto found=std::find_if(companies.begin(),companies.end(),[&](const json& c){return c.at("code")==code;});
-    if(found==companies.end())throw std::invalid_argument("所选数据批次未收录该证券");
+    const auto* found=market.find_security(code);
+    if(!found)throw std::invalid_argument("所选数据批次未收录该证券");
     const auto& c=*found;
     if(!market.member(c,day))
         throw std::invalid_argument("所选交易日不在该证券上市区间内");
@@ -66,7 +65,7 @@ json research_evidence(const Market& market,const string& code,const string& dat
         cards.push_back({{"id",id},{"title",title},{"body",body},{"source",source},
                          {"period",period},{"pub",pub},{"tags",tags}});
     };
-    const auto rolling=valuation(c,day,false,false),annual=valuation(c,day,true,false);
+    const auto [rolling,annual]=valuations_on(c,day,false);
     const auto history=financial_history(c,day);
     const string close=day+" 15:00:00";
     // Market-derived facts are as of the selected close. Raw feed URLs may contain later dates.

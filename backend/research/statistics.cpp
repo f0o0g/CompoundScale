@@ -8,18 +8,16 @@ using std::string;
 json stats_context(const Market& market,const string& code,const string& day){
     if(!std::binary_search(market.dates.begin(),market.dates.end(),day))
         throw std::invalid_argument("请选择已发布的交易日");
-    for(const auto& company:market.data.at("securities")){
-        if(company.at("code")!=code||!market.member(company,day))continue;
-        auto price=valuation(company,day,false,false).at("close");
-        json out={{"release_id",market.version},{"code",code},{"name",company.at("name")},{"date",day},{"price",price}};
-        const json* cap=effective_shares(company,day);
-        if(cap&&cap->at("total").is_number()&&cap->at("total")>0){
-            out["shares"]=cap->at("total").get<double>()/1e8;
-            out["shares_date"]=cap->at("date");
-        }
-        return out;
+    const auto* company=market.find_security(code);
+    if(!company||!market.member(*company,day))throw std::invalid_argument("该交易日没有这只股票的上市记录");
+    auto price=valuation(*company,day,false,false).at("close");
+    json out={{"release_id",market.version},{"code",code},{"name",company->at("name")},{"date",day},{"price",price}};
+    const json* cap=effective_shares(*company,day);
+    if(cap&&cap->at("total").is_number()&&cap->at("total")>0){
+        out["shares"]=cap->at("total").get<double>()/1e8;
+        out["shares_date"]=cap->at("date");
     }
-    throw std::invalid_argument("该交易日没有这只股票的上市记录");
+    return out;
 }
 
 namespace research_impl {

@@ -1,4 +1,5 @@
 #include "app/app.hpp"
+#include "market/quotes.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -52,18 +53,11 @@ void progress(const Store& store,json& job){
 
 json quote_counts(const Market& m){
     const auto& day=m.dates.back();
-    int priced=0,suspended=0,untraded=0,missing=0;
+    QuoteCounts counts;
     for(const auto& stock:m.data.at("securities")){
-        if(!m.member(stock,day))continue;
-        const auto& q=stock.at("quotes");
-        if(q.empty()||q.back().at("date")!=day){++missing;continue;}
-        const auto& last=q.back();
-        if(priced_quote(last))++priced;
-        else if(last.value("status","")=="suspended")++suspended;
-        else if(last.value("status","")=="untraded")++untraded;
-        else ++missing;
+        if(m.member(stock,day))counts.add(quote_status(quote_on(stock,day)));
     }
-    return {{"priced",priced},{"suspended",suspended},{"untraded",untraded},{"missing",missing}};
+    return counts.report();
 }
 void validate_daily(const Market& base,const Market& next){
     const auto& old=base.data;
@@ -83,13 +77,11 @@ void validate_daily(const Market& base,const Market& next){
         require(std::includes(dates.begin(),dates.end(),earlier.begin(),earlier.end()),"日常刷新丢失已核实的交易日");
     }
     if(old.value("universe","")=="sse_a"){
-        std::map<string,const json*> by_code;
-        for(const auto& stock:data.at("securities"))by_code[stock.at("code").get<string>()]=&stock;
         for(const auto& stock:old.at("securities")){
-            auto found=by_code.find(stock.at("code").get_ref<const string&>());
-            require(found!=by_code.end()&&found->second->at("listed")==stock.at("listed"),"旧证券身份丢失或上市日期变化");
+            const auto* found=next.find_security(stock.at("code").get_ref<const string&>());
+            require(found&&found->at("listed")==stock.at("listed"),"旧证券身份丢失或上市日期变化");
             // A daily quote can be restated for its own session only.
-            const auto& quotes=found->second->at("quotes");
+            const auto& quotes=found->at("quotes");
             auto it=quotes.begin();
             for(const auto& previous:stock.at("quotes")){
                 if(previous.at("date")==next.dates.back())continue;
@@ -280,12 +272,7 @@ void App::reconcile_gaps(){
         for(const auto& stock:snapshot->data.at("securities")){
             if(!snapshot->member(stock,day))continue;
             found=true;
-            const auto& quotes=stock.at("quotes");
-            auto row=std::lower_bound(quotes.begin(),quotes.end(),day,[](const json& q,const string& d){
-                return q.at("date")<d;
-            });
-            if(row==quotes.end()||row->at("date")!=day||(!priced_quote(*row)&&
-               row->value("status","")!="suspended"&&row->value("status","")!="untraded")){
+            if(quote_status(quote_on(stock,day))==QuoteStatus::missing){
                 complete=false;break;
             }
         }

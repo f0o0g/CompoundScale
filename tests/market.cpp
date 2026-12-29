@@ -1,4 +1,6 @@
 #include "market.hpp"
+#include "market/quotes.hpp"
+#include "market/records.hpp"
 #include "storage/store.hpp"
 #include <chrono>
 #include <iostream>
@@ -12,6 +14,78 @@ void near(const json& actual,double x){
     if(!actual.is_number()||std::abs(actual.get<double>()-x)>0.000001)
         throw std::runtime_error("expected "+std::to_string(x)+" got "+actual.dump());
 }
+
+// 同一份未排序输入应得到相同发布版本，缺日不能沿用前一个收盘价。
+void quote_lookup(json batch) {
+    const Market original(batch, "first", "real");
+    auto& quotes = batch["securities"][0]["quotes"];
+    std::swap(quotes[0], quotes[1]);
+    const Market sorted(batch, "second", "real");
+    check(sorted.version == original.version, "sorting and update time changed release id");
+    const auto& company = sorted.data.at("securities").front();
+    const Market copied = sorted;
+    check(!sorted.find_security("000000") && sorted.find_security("600900") == &company &&
+          copied.find_security("600900") == &copied.data.at("securities").front(), "snapshot owns its lookup");
+    const auto* first = quote_on(company, "2025-10-30");
+    const auto* last = quote_on(company, "2025-10-31");
+    check(first && last && first->at("close") == 28.47 && last->at("close") == 28.10, "exact quote lookup");
+    check(!quote_on(company, "2025-10-29") && !quote_on(company, "2025-11-03"), "outside quote range");
+
+    const json sparse = {{"quotes", {{{"date","2025-10-28"},{"close",8}},
+                                     {{"date","2025-10-30"},{"close",9},{"status","suspended"}},
+                                     {{"date","2025-10-31"},{"close",9},{"status","untraded"}}}}};
+    QuoteCounts counts;
+    for (const auto day : {"2025-10-28","2025-10-29","2025-10-30","2025-10-31"})
+        counts.add(quote_status(quote_on(sparse, day)));
+    check(!quote_on(sparse, "2025-10-29") && counts.total() == 4 && counts.priced == 1 &&
+          counts.missing == 1 && counts.suspended == 1 && counts.untraded == 1, "gap or stale quote counted");
+
+    auto reject = [&] {
+        try { Market invalid(batch, "", "real"); }
+        catch (const std::invalid_argument&) { return; }
+        throw std::runtime_error("invalid quote accepted");
+    };
+    quotes[0]["high"] = 1;
+    reject();
+    quotes[0].erase("high");
+    quotes[0]["date"] = quotes[1].at("date");
+    reject();
+}
+
+// 撤销计入修订次数，但不能让旧版本重新生效。收盘后的改动留到次日。
+void version_selection() {
+    const json rows = json::array({
+        {{"period","2025-06-30"},{"pub","2025-10-31 15:00"},{"cancelled",true}},
+        {{"period","2025-06-30"},{"pub","2025-10-31T15:00:01"},{"profit",12}},
+        {{"period","2025-06-30"},{"pub","2025-10-30"},{"profit",10}},
+        {{"period","2025-12-31"},{"pub","2025-10-30"},{"profit",13}}
+    });
+    const auto today = dated_records(rows, "period", "2025-10-31");
+    check(today.active.empty() && today.revisions == 1, "cancelled period or future period included");
+    const auto next = dated_records(rows, "period", "2025-11-03");
+    check(next.active.size() == 1 && next.revisions == 2 && next.active.at("2025-06-30")->at("profit") == 12,
+          "latest visible revision must be independent of input order");
+    check(previous_year("2024-02-29") == "2023-02-28", "leap day dividend window");
+}
+
+void paired_valuation(const Market& market) {
+    const auto& stock = market.data.at("securities").front();
+    for (const auto& day : market.dates) {
+        for (bool whole : {false, true}) {
+            const auto pair = valuations_on(stock, day, whole);
+            check(pair.rolling == valuation(stock, day, false, whole) &&
+                  pair.annual == valuation(stock, day, true, whole), "paired valuation changed results");
+            const auto detail = market.history("600900", day, whole);
+            const auto& point = detail.at("history").back();
+            check(point.at("date") == day && point.at("pe") == pair.rolling.at("pe") &&
+                  point.at("annual").at("pe") == pair.annual.at("pe") &&
+                  detail.at("evidence").at("rolling") == pair.rolling.at("evidence") &&
+                  detail.at("evidence").at("annual") == pair.annual.at("evidence"),
+                  "historical point and evidence must match the selected close");
+        }
+    }
+}
+
 void per_share_yield(json c){
     const auto day="2025-10-31";
     auto calc=[&](bool annual=false,bool whole=false){return valuation(c,day,annual,whole);};
@@ -276,6 +350,9 @@ int main(int argc,char**argv)try{
         return 0;
     }
     Market market(raw,now_cn(),"real");
+    quote_lookup(raw);
+    version_selection();
+    paired_valuation(market);
     for(auto day:{"2025-10-30","2025-10-31"}){
         auto x=market.history("600900",day,false);
         const auto& r=x.at("rolling");

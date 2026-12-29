@@ -233,8 +233,6 @@ json baseline_dividends(const json& stock,const string& day,int year){
 json versions(const Market& m,const json& state,const string& code,const fs::path& dir){
     json out={{"versions",json::array()},{"valuations",json::array()},{"reviews",json::array()},
               {"stats",json::array()},{"release_id",m.version},{"as_of",m.dates.back()}};
-    std::map<string,const json*> stocks;
-    for(const auto& c:m.data.at("securities"))stocks.emplace(c.at("code").get<string>(),&c);
     std::map<std::tuple<string,string,int>,json> observed;
     struct Match {const json* version;const json* observation;bool exposed;};
     std::vector<Match> matched;
@@ -243,8 +241,8 @@ json versions(const Market& m,const json& state,const string& code,const fs::pat
     for(const auto& v:list(state,"fiscal_versions")){
         const string symbol=v.at("code"),listed=v.at("listed");
         const auto& ctx=v.at("context");
-        const auto stock=stocks.find(symbol);
-        const bool same=stock!=stocks.end()&&stock->second->at("listed")==listed&&
+        const auto* stock=m.find_security(symbol);
+        const bool same=stock&&stock->at("listed")==listed&&
             ctx.at("listed")==listed&&ctx.at("code")==symbol;
         if(symbol==code){
             auto& saved=out["versions"].emplace_back(v);
@@ -252,8 +250,8 @@ json versions(const Market& m,const json& state,const string& code,const fs::pat
         }
         if(!same)continue;
         auto& a=observed[{symbol,listed,v.at("target_year").get<int>()}];
-        if(a.is_null())a=actuals(*stock->second,m.dates.back(),v.at("target_year"));
-        const bool exposed=interim_exposure(*stock->second,v);
+        if(a.is_null())a=actuals(*stock,m.dates.back(),v.at("target_year"));
+        const bool exposed=interim_exposure(*stock,v);
         matched.push_back({&v,&a,exposed});
         if(!exposed&&v.at("date")==v.at("saved_at").get<string>().substr(0,10)&&before(v.at("saved_at"),a.at("first_pub")))
             windows[cohort(v)].consider(v);

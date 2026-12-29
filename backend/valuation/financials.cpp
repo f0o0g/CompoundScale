@@ -1,4 +1,5 @@
 #include "market.hpp"
+#include "market/records.hpp"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -132,13 +133,9 @@ struct Payments {
     const json& company;
     std::string since,until;
     bool multi_class;
-    std::map<std::string,const json*> latest;
-    Payments(const json& c,const std::string& day):company(c),multi_class(c.value("has_h",false)){
-        for(auto& d:c.at("dividends")){
-            if(!visible(d.at("pub").get<std::string>(),day))continue;
-            auto& current=latest[d.at("id").get<std::string>()];
-            if(!current||publication_key(current->at("pub"))<publication_key(d.at("pub")))current=&d;
-        }
+    RecordIndex latest;
+    Payments(const json& c,const std::string& day)
+        :company(c),multi_class(c.value("has_h",false)),latest(dividend_versions(c.at("dividends"),day)){
         if(c.contains("dividend_since")&&c.at("dividend_since").is_string())since=c["dividend_since"].get<std::string>();
         if(c.contains("dividend_until")&&c.at("dividend_until").is_string())until=c["dividend_until"].get<std::string>();
     }
@@ -149,11 +146,11 @@ struct Payments {
         auto to=std::to_string(end)+"-12-31";
         auto required=payout?std::min(day,std::to_string(end+1)+"-12-31"):to;
         if(multi_class||to>day)return {};
-        if((since.empty()||since>from||until<required)&&!dividend_review(company,day,from))return {};
+        if((since.empty()||since>from||until<required)&&!dividend_review(company,day,from,latest))return {};
         double total=0;
         for(const auto& [key,p]:latest){
             const auto& d=*p;
-            if(d.value("cancelled",false)||d.at("ex")>day)continue;
+            if(d.at("ex")>day)continue;
             if(payout){
                 if(d.at("year")!=end)continue;
             }else{

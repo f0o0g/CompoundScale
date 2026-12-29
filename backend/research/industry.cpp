@@ -34,7 +34,7 @@ json facts(const json& company,const string& day){
 }
 const json& stock(const Market& market,const string& code){
     hydro(code);
-    for(auto& s:market.data.at("securities"))if(s.at("code")==code)return s;
+    if(const auto* company=market.find_security(code))return *company;
     throw std::invalid_argument("这个数据版本未收录该公司");
 }
 json drivers(const string& code,int mode){

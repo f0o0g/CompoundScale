@@ -1,8 +1,8 @@
 #include "app/app.hpp"
+#include "market/quotes.hpp"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
-#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -45,12 +45,10 @@ void verify_merge(const Market& base,const Market& next){
         const auto& days=after.at("calendar").at("dates");
         require(std::includes(days.begin(),days.end(),old.begin(),old.end()),"历史任务不可删除已核实的交易日");
     }
-    std::map<string,const json*> companies;
-    for(const auto& c:after.at("securities"))companies.emplace(c.at("code").get<string>(),&c);
     for(const auto& old:before.at("securities")){
-        const auto found=companies.find(old.at("code").get_ref<const string&>());
-        require(found!=companies.end(),"历史任务不可移除原有证券");
-        const auto& company=*found->second;
+        const auto* found=next.find_security(old.at("code").get_ref<const string&>());
+        require(found,"历史任务不可移除原有证券");
+        const auto& company=*found;
         for(auto key:{"listed","delisted","absence_observed"})
             require(old.value(key,json(nullptr))==company.value(key,json(nullptr)),"历史任务不可改写原有上市区间");
         const auto& quotes=company.at("quotes");
@@ -58,8 +56,8 @@ void verify_merge(const Market& base,const Market& next){
         for(const auto& q:old.at("quotes")){
             while(it!=quotes.end()&&it->at("date")<q.at("date"))++it;
             require(it!=quotes.end()&&it->at("date")==q.at("date"),"历史任务不可删除原有行情");
-            if(q.at("date")==base.dates.back()||!q.at("close").is_null()||
-               q.value("status","")=="suspended"||q.value("status","")=="untraded")
+            // 只允许补齐历史缺口，最新收盘和已确认的停牌、无成交记录均不可覆盖。
+            if(q.at("date")==base.dates.back()||quote_status(&q)!=QuoteStatus::missing)
                 require(*it==q,"历史任务不可改写已发布的行情或停牌记录");
             ++it;
         }

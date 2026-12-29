@@ -1,4 +1,5 @@
 #include "portfolio/ledger.hpp"
+#include "market/quotes.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -48,26 +49,20 @@ Int checked(Int amount){
     return amount;
 }
 double yuan(Int n){return n/100.;}
-const json* security(const Market& market,const string& code){
-    for(const auto& c:market.data.at("securities"))if(c.at("code")==code)return &c;
-    return nullptr;
-}
 std::optional<Int> close_price(const json* c,const string& day){
     if(!c||field(*c,"listed")>day)return {};
     const auto end=field(*c,"delisted");
     if(!end.empty()&&end<=day)return {};
-    const auto& quotes=c->at("quotes");
-    if(quotes.empty()||quotes.back().at("date")!=day)return {};
-    const auto& q=quotes.back();
-    if(!priced_quote(q))return {};
-    const auto value=q.at("close").get<double>();
+    const auto* quote=quote_on(*c,day);
+    if(quote_status(quote)!=QuoteStatus::priced)return {};
+    const auto value=quote->at("close").get<double>();
     if(!std::isfinite(value)||value<0.01||value>max_fen/100.)return {};
     return std::llround(value*100.);
 }
 
 json transaction(const Market& market,const json& body,const string& id,Int seq){
     const auto code=field(body,"code"),date=field(body,"date"),kind=field(body,"kind");
-    const auto* c=security(market,code);
+    const auto* c=market.find_security(code);
     require(c,"仅可为行情样本中的股票登记流水");
     require(valid_date(date)&&date<=market.dates.back(),"流水日期须有效且不晚于最新收盘日");
     const auto end=field(*c,"delisted");
@@ -199,7 +194,7 @@ json ledger_view(const Market& market,const json& book){
     std::map<string,std::map<string,Group>> blocks;
     Account all;
     for(auto& [code,a]:accounts){
-        const auto* c=security(market,code);
+        const auto* c=market.find_security(code);
         const auto price=close_price(c,day);
         if(c){
             a.name=c->at("name").get<string>();
@@ -252,7 +247,7 @@ void ledger_change(const Market& market,json& book,const json& body){
             candidate["limits"][kind]=yuan(hundredths(body,kind,100));
     }else if(action=="risk"){
         const auto code=field(body,"code");
-        require(security(market,code),"请选择样本中的证券");
+        require(market.find_security(code),"请选择样本中的证券");
         require(body.contains("risk")&&body.at("risk").is_string(),"请填写风险标签，清空时请传空字符串");
         auto tag=field(body,"risk",240);
         candidate["risks"][code]=tag;

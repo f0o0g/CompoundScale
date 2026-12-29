@@ -11,7 +11,9 @@ if(MSVC)
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
-add_library(core backend/platform.cpp backend/app/calendar.cpp backend/market/market.cpp backend/market/coverage.cpp backend/notes/service.cpp
+add_library(core backend/platform.cpp backend/app/calendar.cpp backend/notes/service.cpp
+  backend/market/batch.cpp backend/market/market.cpp backend/market/coverage.cpp
+  backend/market/quotes.cpp backend/market/records.cpp
   backend/market/saved.cpp backend/market/disclosures.cpp
   backend/market/source_input.cpp backend/market/source_trial.cpp
   backend/valuation/financials.cpp backend/valuation/forecast.cpp backend/valuation/liquidity.cpp

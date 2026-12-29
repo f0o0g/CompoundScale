@@ -33,12 +33,8 @@ string text(const json& obj,const char* key,size_t max=128){
     return first==string::npos?"":s.substr(first,s.find_last_not_of(" \t\r\n")-first+1);
 }
 const json* company(const Market& market,const string& code){
-    const auto& day=market.dates.back();
-    for(const auto& c:market.data.at("securities"))if(c.at("code")==code){
-        if(!market.member(c,day))break;
-        return &c;
-    }
-    return nullptr;
+    const auto* stock=market.find_security(code);
+    return stock&&market.member(*stock,market.dates.back())?stock:nullptr;
 }
 json reports(const json& c,const string& day){
     json result=json::object();

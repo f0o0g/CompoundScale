@@ -2,6 +2,7 @@
 #include "research/documents.hpp"
 #include "research/industry.hpp"
 #include "market/source_trial.hpp"
+#include "market/records.hpp"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -68,14 +69,7 @@ Disclosures disclosures(const json& stock,const string& day,const string& period
 }
 
 std::map<string,const json*> dividend_events(const json& stock,const string& day){
-    std::map<string,const json*> events;
-    for(const auto& r:list(stock,"dividends")){
-        if(!visible(r.at("pub"),day))continue;
-        auto& latest=events[r.at("id").get_ref<const string&>()];
-        if(!latest||publication_key(r.at("pub"))>publication_key(latest->at("pub")))latest=&r;
-    }
-    std::erase_if(events,[](const auto& entry){return entry.second->value("cancelled",false);});
-    return events;
+    return dividend_versions(list(stock,"dividends"),day);
 }
 
 namespace {
@@ -213,10 +207,9 @@ json context(const Market& m,const json& state,const json& body,const fs::path& 
     auto code=field(body,"code"),day=field(body,"date"),p=body.value("period","");
     require(body.at("release_id")==m.version&&std::binary_search(m.dates.begin(),m.dates.end(),day),
             "请选择有效的行情版本与交易日");
-    const auto& all=m.data.at("securities");
-    auto it=std::find_if(all.begin(),all.end(),[&](const json& c){return c.at("code")==code;});
-    require(it!=all.end()&&m.member(*it,day),"证券身份与当日名录不符");
-    const auto& c=*it;
+    const auto* stock=m.find_security(code);
+    require(stock&&m.member(*stock,day),"证券身份与当日名录不符");
+    const auto& c=*stock;
     const auto series=disclosures(c,day);
     std::map<string,const json*> records;
     for(const auto& [period,history]:series){
