@@ -2,11 +2,12 @@
 import {computed,defineAsyncComponent,ref,watch} from 'vue'
 import {api,errorText,num,params,type Stock,type Session} from './api'
 import {cleanPrices,copy,draftRequest,identity,linked,matches,newDraft,newPrices,prefill,priceIssue,priceRequest,
-  newReview,quoteMatches,requestId,reviewInput,reviewRecord,savedForecast,snapshot,sources,windowName,
+  fiscalPeriod,newReview,quoteMatches,requestId,reviewInput,reviewRecord,savedForecast,snapshot,sources,
   type Analysis,type Archive,type Context,type Evaluation,type FiscalLink,type Forecast,type Quote,type Valuation} from './fiscal'
 import type {DocumentInfo} from './lens'
 import StockPicker from './StockPicker.vue'
 import TradingDayPicker from './TradingDayPicker.vue'
+import FiscalPeriodPicker from './FiscalPeriodPicker.vue'
 import FiscalMaterials from './FiscalMaterials.vue'
 import FiscalDraft from './FiscalDraft.vue'
 import FiscalResults from './FiscalResults.vue'
@@ -21,6 +22,9 @@ const steps={materials:'研究资料',draft:'预测审查',prices:'单财年估�
 type Step=keyof typeof steps
 const step=ref<Step>('materials'),busy=ref(false),error=ref(''),message=ref(''),started=ref(false)
 const context=ref<Context>(),saved=ref<Forecast>(),original=ref<Forecast>(),archive=ref<Archive>()
+const periodInfo=computed(()=>context.value&&fiscalPeriod(context.value.period))
+const pinnedPeriod=ref('')
+const retrySelection=ref<()=>void>()
 const edit=ref(sources({})),draft=ref(newDraft()),ai=ref<Analysis>(),prices=ref(newPrices()),quote=ref<Quote>()
 const note=ref(newReview()),approved=ref(false),peConfirmed=ref(false)
 const clean=ref(''),generation=ref(0)
@@ -45,15 +49,16 @@ watch(stamp,()=>{approved.value=false;peConfirmed.value=false;message.value='';k
 function canLeave(){
   return !busy.value&&(!context.value||(!pendingNote.value&&clean.value===stamp.value)||window.confirm('单财年研究有未保存的修改。确定放弃吗？'))
 }
-async function act(fn:()=>Promise<void>){
+async function act(fn:()=>Promise<void>,retry?:()=>void){
   if(busy.value)return
-  busy.value=true;error.value='';message.value=''
-  try{await fn()}catch(e){error.value=errorText(e)}finally{busy.value=false}
+  busy.value=true;error.value='';message.value='';retrySelection.value=undefined
+  try{await fn()}catch(e){error.value=errorText(e);retrySelection.value=retry}finally{busy.value=false}
 }
 const post=<T,>(name:string,body:object)=>api<T>('/fiscal/'+name,'POST',body)
 const versions=(code:string)=>api<Archive>('/fiscal/versions?'+params({code}))
 function display(c:Context,v?:Forecast,clone=false){
   context.value=c;edit.value=sources(c);saved.value=clone?undefined:v;original.value=v
+  if(v)pinnedPeriod.value=c.period
   draft.value=v?copy(v.draft):newDraft();ai.value=v?.ai
   note.value=newReview();quote.value=undefined;prices.value=newPrices()
   generation.value++
@@ -61,7 +66,7 @@ function display(c:Context,v?:Forecast,clone=false){
   pending.value=false;calcError.value='';approved.value=false;peConfirmed.value=false
   key.value=requestId();priceKey.value=requestId();clean.value=stamp.value
 }
-function selectCompany(code:string,date:string,release:string,id='',period=''){
+function selectCompany(code:string,date:string,release:string,id='',selection:{period?:string;preferred_period?:string}={}){
   if(!canLeave())return false
   started.value=true
   void act(async()=>{
@@ -70,12 +75,15 @@ function selectCompany(code:string,date:string,release:string,id='',period=''){
       if(!v||!linked(v,{id,code,date,release_id:release}))throw new Error('未找到匹配的预测版本，请重新选择。')
       archive.value=history;display(v.context,v);step.value='prices'
     }else{
-      const q={code,date,release_id:release,period}
+      const q={code,date,release_id:release,...selection}
       const [c,history]=await Promise.all([api<Context>('/fiscal/context?'+params(q)),versions(code)])
       if(!matches(c,q))throw new Error('返回的证券、日期或行情批次不匹配。')
       archive.value=history;display(c);step.value='materials'
+      const wanted=selection.period||selection.preferred_period
+      pinnedPeriod.value=c.period===wanted?c.period:''
+      if(wanted&&wanted!==c.period)message.value=wanted+' 在所选估值日不可选，已切换到 '+c.period+'。'
     }
-  })
+  },()=>selectCompany(code,date,release,id,selection))
   return true
 }
 defineExpose({canLeave,selectCompany})
@@ -84,10 +92,6 @@ watch(()=>[props.active,props.date,props.release,props.stocks.length],()=>{
   if(started.value||!props.active||!code||!props.date||!props.release)return
   selectCompany(code,props.date,props.release,props.link?.id)
 },{immediate:true})
-function changePeriod(e:Event){
-  const c=context.value!,sel=e.target as HTMLSelectElement,p=sel.value
-  sel.value=c.period;selectCompany(c.code,c.date,c.release_id,'',p)
-}
 function applySources(){
   const c=context.value!
   const hasDraft=JSON.stringify([draft.value,prices.value])!==JSON.stringify([newDraft(),newPrices()])
@@ -226,19 +230,20 @@ function download(){
             @update:model-value="selectCompany($event,date,release)"/>
           <template v-if="context">
             <TradingDayPicker v-if="!saved" label="单财年估值日" :dates="context.dates" :model-value="context.date"
-              @update:model-value="selectCompany(context.code,$event,context.release_id)"/>
-            <select v-if="!saved" aria-label="起点报告期" :value="context.period" @change="changePeriod">
-              <option v-for="p in context.periods" :value="p" :key="p">{{p}} → {{windowName(p)}}</option>
-            </select>
+              @update:model-value="selectCompany(context.code,$event,context.release_id,'',{preferred_period:pinnedPeriod})"/>
+            <FiscalPeriodPicker v-if="!saved" :model-value="context.period" :periods="context.periods"
+              :reported="context.reported_periods" :disabled="busy||!active"
+              @update:model-value="selectCompany(context.code,context.date,context.release_id,'',{period:$event})"/>
             <button v-if="saved||context.release_id!==release" @click="selectCompany(context.code,date,release)">新建预测</button>
           </template>
         </div>
       </div>
       <template v-if="context">
         <div class="edge">
-          <div>
-            <b>{{context.name}} · {{context.period}} → {{context.target_year}} 财年</b>
-            <p class="muted">估值日 {{context.date}} · {{windowName(context.period)}}预测 · A 股收盘 {{num(context.close)}} 元</p>
+          <div v-if="periodInfo">
+            <b>{{context.name}} · 预测 {{context.target_year}} 年 {{periodInfo.months}}</b>
+            <p class="muted">起点 {{periodInfo.report}}（{{context.period}}） · 估值日 {{context.date}} · A 股收盘 {{num(context.close)}} 元</p>
+            <small v-if="!saved&&context.reported_periods&&!context.reported_periods.includes(context.period)&&!context.manual.length" class="warn">截至估值日收盘，本期财报未收录，可在研究资料中补录。</small>
           </div>
           <div class="inline" v-if="saved">
             <span class="tag">只读 v{{saved.revision}} · {{saved.saved_at}}</span>
@@ -257,7 +262,8 @@ function download(){
     </section>
     <p v-if="busy" role="status" class="muted">正在读取或保存单财年研究…</p>
     <div v-if="error" role="alert" class="notice edge">{{error}}
-      <button @click="selectCompany(context?.code||code||stocks[0]?.code,date,release)">重新读取</button>
+      <button v-if="retrySelection" @click="retrySelection()">重试</button>
+      <button v-else @click="selectCompany(context?.code||code||stocks[0]?.code,date,release)">重新读取</button>
     </div>
     <p v-if="message" role="status" class="proof">{{message}}</p>
     <template v-if="context">

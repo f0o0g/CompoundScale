@@ -8,8 +8,29 @@ export const metrics={revenue:'营业收入',net_profit:'合并净利润',profit
 export const units=(key:string)=>['dps','eps'].includes(key)?'元/股':key.endsWith('_margin')?'%':'亿元'
 export const actions={manual:'手填',adopt:'采纳',edit:'改写',reject:'拒绝',clear:'清空'}
 export const stages={Q1:'一季报',H1:'半年报',Q3:'三季报',FY:'年报'}
+const windows:Record<string,{stage:keyof typeof stages;label:string;months:string}>={
+  '03-31':{stage:'Q1',label:'第二至第四季度',months:'4–12 月'},
+  '06-30':{stage:'H1',label:'下半年',months:'7–12 月'},
+  '09-30':{stage:'Q3',label:'第四季度',months:'10–12 月'},
+  '12-31':{stage:'FY',label:'次年全年',months:'1–12 月'}
+}
 export function windowName(period:string){
-  return ({'03-31':'第二至第四季度','06-30':'下半年','09-30':'第四季度','12-31':'次年全年'} as Record<string,string>)[period.slice(-5)]
+  return windows[period.slice(-5)]?.label
+}
+export function fiscalPeriod(period:string){
+  const {stage,label,months}=windows[period.slice(-5)]
+  const year=Number(period.slice(0,4))
+  return {period,year:stage==='FY'?year+1:year,report:year+' '+stages[stage],
+    forecast:stage==='FY'?'全年':label,months}
+}
+export function fiscalYears(periods:readonly string[]){
+  const years=new Map<number,ReturnType<typeof fiscalPeriod>[]>()
+  for(const period of [...new Set(periods)].sort().reverse()){
+    const option=fiscalPeriod(period)
+    if(!years.has(option.year))years.set(option.year,[])
+    years.get(option.year)!.push(option)
+  }
+  return years
 }
 type Numbers=Partial<Record<keyof typeof metrics,number|null>>
 export interface FiscalLink{code:string;date:string;release_id:string;id:string}
@@ -19,7 +40,7 @@ export interface Sources{materials:Material[];manual:Manual[];project_ids:string
 interface Distribution{id:string;year:number;share_class?:string;paid?:string;ex?:string;cash_a?:number;base_a?:number;dps_a?:number;per_ten?:number}
 export interface Card{id:string;title:string;body:string;source:string;pub:string;period:string;status:string;group:string;locator?:string;reason?:string;raw_sha256?:string;sha256?:string;captured_at?:string;event?:Distribution}
 export interface Context extends Sources {
-  code:string;name:string;listed:string;date:string;dates:string[];period:string;periods:string[]
+  code:string;name:string;listed:string;date:string;dates:string[];period:string;periods:string[];reported_periods?:string[]
   release_id:string;snapshot_id:string;target_year:number;revision:number;share_class?:string
   actual:Numbers;baseline:Numbers;close:number|null;cards:Card[];gaps:string[]
   documents?:{id:string;filename:string}[];projects?:{id:string;title:string}[]

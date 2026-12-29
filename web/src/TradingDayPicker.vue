@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {computed,nextTick,onUnmounted,ref,useId,watch} from 'vue'
+import {computed,nextTick,ref,useId,watch} from 'vue'
+import {usePickerPopup} from './usePickerPopup'
 import {dayInPeriod,daysOfMonth,shiftWeek,tradingDays} from './tradingDays'
 
 const props=defineProps<{
@@ -8,7 +9,8 @@ const props=defineProps<{
 const emit=defineEmits<{'update:modelValue':[day:string];refresh:[]}>()
 const id=useId()
 const root=ref<HTMLElement>(),trigger=ref<HTMLButtonElement>(),popup=ref<HTMLElement>()
-const opened=ref(false),cursor=ref('')
+const {opened,position,show,close}=usePickerPopup(root,trigger,popup)
+const cursor=ref('')
 const calendar=computed(()=>tradingDays(props.dates))
 const days=computed(()=>calendar.value.days)
 const last=computed(()=>days.value.at(-1)||'')
@@ -22,28 +24,6 @@ const available=computed(()=>calendar.value.byMonth.get(month.value)||[])
 const cells=computed(()=>daysOfMonth(month.value))
 const weekdays=['一','二','三','四','五','六','日']
 
-function position(){
-  const panel=popup.value,button=trigger.value
-  if(!panel||!button||!root.value)return
-  const anchor=button.getBoundingClientRect(),box=root.value.getBoundingClientRect()
-  const margin=8,w=panel.offsetWidth,h=panel.offsetHeight
-  const left=Math.max(margin,Math.min(anchor.left+(anchor.width-w)/2,document.documentElement.clientWidth-w-margin))
-  const below=anchor.bottom+7,above=anchor.top-7-h
-  const top=below+h<=window.innerHeight-margin?below:above>=margin?above:Math.max(margin,window.innerHeight-h-margin)
-  panel.style.left=left-box.left+'px'
-  panel.style.top=top-box.top+'px'
-}
-function outside(event:Event){
-  if(!root.value?.contains(event.target as Node))close()
-}
-function close(focus=false){
-  if(!opened.value)return
-  opened.value=false
-  document.removeEventListener('pointerdown',outside,true)
-  document.removeEventListener('focusin',outside,true)
-  window.removeEventListener('resize',position)
-  if(focus)trigger.value?.focus({preventScroll:true})
-}
 async function focusDay(){
   await nextTick()
   position()
@@ -52,14 +32,10 @@ async function focusDay(){
 function open(){
   if(opened.value||props.disabled||!days.value.length)return
   cursor.value=index.value>=0?selected.value:last.value
-  opened.value=true
-  document.addEventListener('pointerdown',outside,true)
-  document.addEventListener('focusin',outside,true)
-  window.addEventListener('resize',position)
+  show()
   void focusDay()
 }
 watch([()=>props.disabled,()=>props.modelValue,days],()=>close())
-onUnmounted(()=>close())
 function choose(day:string){
   if(props.disabled||(!day&&!props.followLatest)||(day&&!days.value.includes(day)))return
   close(true)

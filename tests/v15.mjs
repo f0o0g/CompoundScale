@@ -21,7 +21,9 @@ function fixture(){
   const securities=['600900','601600'].map((code,i)=>{
     const facts=(period,pub)=>({period,pub,revenue:(i?1550:640)*1e8,net_profit:(i?120:250)*1e8,
       profit:(i?85:240)*1e8,eps:null,source:'隔离验收'})
-    const earnings=[facts(q3,date+' 14:59:00'),facts(annual,'2025-03-01')]
+    // The half-year report arrives after the cutoff. Its period can be
+    // selected for manual entry, but it must not be labelled as available.
+    const earnings=[facts(q3,date+' 14:59:00'),facts(annual,'2025-03-01'),facts('2025-06-30',date+' 15:00:01')]
     return {code,name:i?'中国铝业':'长江电力',industry:i?'铝业':'水电',has_h:!!i,
       listed:i?'2007-04-30':'2003-11-18',earnings,filings:earnings,dividends:[],
       quotes:[{date,close:i?9:32}],shares:[{date:'2025-01-01',pub:'2024-12-01',total:i?170e8:245e8,
@@ -111,6 +113,7 @@ async function exercise(code,period,release_id,materials=[]){
   const v=await request('fiscal/save',confirmed)
   assert.equal(v.context.documents,undefined)
   assert.equal(v.context.projects,undefined)
+  assert.equal(v.context.reported_periods,undefined)
   assert(!JSON.stringify(v).includes('DO_NOT_SEND'))
   assert.deepEqual(await request('fiscal/save',confirmed),v)
   await request('fiscal/save',{...confirmed,request_id:key+'stale'},422)
@@ -150,6 +153,19 @@ try{
   await start(home)
   const original=await request('screens'),release_id=original.release_id
   const meta={code:'600900',date,period:q3,release_id}
+  const lookup=params=>request('fiscal/context?'+new URLSearchParams({code:meta.code,date,release_id,...params}))
+  const initial=await lookup({})
+  assert.equal(initial.period,q3)
+  assert.deepEqual(initial.reported_periods,[q3,annual])
+  assert.ok(initial.periods.includes('2025-06-30'))
+  assert.ok(!initial.periods.includes('2025-12-31'))
+  const preferred=await lookup({preferred_period:annual})
+  assert.equal(preferred.period,annual)
+  assert.equal(preferred.target_year,2025)
+  assert.equal(preferred.snapshot_id,(await lookup({period:annual})).snapshot_id)
+  assert.equal((await lookup({preferred_period:'2025-06-30'})).period,'2025-06-30')
+  assert.equal((await lookup({preferred_period:'2025-12-31'})).period,q3)
+  await request('fiscal/context',{...meta,period:'2025-12-31'},422)
   const path=resolve(root,'selected.txt')
   const py=spawnSync(process.argv[3]||(win?'python':'python3'),['-m','collector.fiscal',
     '--input','samples/source-trial/example.json','--code','600900','--listed','2003-11-18',

@@ -209,6 +209,7 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         if(action=="price"&&r.body.size()>16384)return error(res,422,"估值参数过大，请将原文留在预测记录中");
         json body=r.method=="POST"?payload(r,path):json{{"code",param(r,"code")},{"date",param(r,"date")},
             {"release_id",param(r,"release_id")},{"period",param(r,"period")}};
+        if(r.method=="GET"&&action=="context")body["preferred_period"]=param(r,"preferred_period");
         auto market=app.market(action=="versions"||action=="review"||action=="price"?"":body.value("release_id",""));
         std::lock_guard guard(app.research_mutex);
         auto working=app.state;

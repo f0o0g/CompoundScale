@@ -3,7 +3,24 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {addShareChange,cases,choose,cleanPrices,copy,decision,draftRequest,fields,identity,linked,matches,newDraft,newPrices,
   prefill,priceIssue,priceRequest,quoteMatches,reviewRecord,savedForecast,snapshot,sources,suggestedPrices,
-  newReview,reviewInput,switchMethod,unlistedPayments,windowName} from '../web/src/fiscal.ts'
+  newReview,reviewInput,switchMethod,unlistedPayments,windowName,fiscalYears} from '../web/src/fiscal.ts'
+
+test('fiscal years group the preceding annual report with up to three in-year reports',()=>{
+  const periods=['2026-03-31','2026-09-30','2025-12-31','2026-06-30','2026-03-31','2026-12-31','2024-12-31']
+  const years=fiscalYears(periods)
+  assert.deepEqual([...years.keys()],[2027,2026,2025])
+  assert.deepEqual(years.get(2026).map(p=>p.period),['2026-09-30','2026-06-30','2026-03-31','2025-12-31'])
+  assert.deepEqual(years.get(2026).map(p=>p.months),['10–12 月','7–12 月','4–12 月','1–12 月'])
+  assert.deepEqual(years.get(2027),[{period:'2026-12-31',year:2027,report:'2026 年报',forecast:'全年',months:'1–12 月'}])
+})
+
+test('a partial history offers only supplied periods and skips absent years',()=>{
+  const years=fiscalYears(['2018-06-30','2025-03-31','2024-12-31'])
+  assert.deepEqual([...years.keys()],[2025,2018])
+  assert.deepEqual(years.get(2025).map(p=>p.report),['2025 一季报','2024 年报'])
+  assert.equal(years.get(2018).length,1)
+  assert.equal(fiscalYears([]).size,0)
+})
 
 const code='600900',date='2025-10-31',period='2025-09-30',release_id='sample',snapshot_id='snapshot-1'
 const listed='2003-11-18',share_class='A',request_id='save-3',review_id='review-3',review_hash='hash-3'

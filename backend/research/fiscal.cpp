@@ -219,7 +219,7 @@ json fiscal(const Market& m,json& state,const std::string& action,const json& bo
     require(body.value("confirmed",false)&&body.at("review_hash")==hash,"请重新测算并确认当前假设");
     auto review=audit(ctx,draft,ai);
     // Don't persist an index of other unselected private files or projects.
-    for(auto k:{"documents","projects","periods","dates"})ctx.erase(k);
+    for(auto k:{"documents","projects","periods","reported_periods","dates"})ctx.erase(k);
     for(auto& mode:ctx["modes"])for(auto& f:mode["fields"])f.erase("example");
     auto when=now_cn();
     json row={{"code",code},{"id",random_token().substr(0,32)},{"review_id",random_token().substr(0,32)},

@@ -218,13 +218,19 @@ json context(const Market& m,const json& state,const json& body,const fs::path& 
     }
     std::set<string,std::greater<>> periods;
     for(const auto& [key,_]:records)if(quarter(key))periods.insert(key);
-    if(p.empty()&&!periods.empty())p=*periods.begin();
+    // Completed quarters can be selected for manual entry even without a filing.
+    // Keep the visible filings separate so the picker can distinguish the two.
+    const auto reported=periods;
     int year=std::stoi(day.substr(0,4));
     for(int i=year-5;i<=year;++i)for(auto suffix:{"-03-31","-06-30","-09-30","-12-31"}){
         auto d=std::to_string(i)+suffix;
         if(d<=day)periods.insert(d);
     }
-    if(p.empty())p=*periods.begin();
+    if(p.empty()){
+        const auto preferred=body.value("preferred_period","");
+        if(periods.contains(preferred))p=preferred;
+        else p=reported.empty()?*periods.begin():*reported.begin();
+    }
     require(periods.contains(p),"报告期应为交易日已结束的可选季度末");
     const int target=std::stoi(p.substr(0,4))+(stage(p)=="FY");
     auto actual=records.contains(p)?facts(*records.at(p)):facts(json::object());
@@ -345,6 +351,7 @@ json context(const Market& m,const json& state,const json& body,const fs::path& 
     if(code=="600900"||code=="601600")for(int mode=0;mode<3;++mode)
         ctx["modes"].push_back({{"fields",industry_fields(code,mode)}});
     ctx["periods"]=periods;
+    ctx["reported_periods"]=reported;
     ctx["dates"]=m.member_dates(code);
     return ctx;
 }
