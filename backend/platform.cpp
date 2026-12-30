@@ -1,6 +1,7 @@
 #include "platform.hpp"
 #include <vector>
 #include <chrono>
+#include <cerrno>
 #include <fstream>
 #include <ctime>
 #include <stdexcept>
@@ -12,10 +13,60 @@
 #else
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace cs {
+InstanceLock::InstanceLock(const fs::path& home){
+    constexpr auto busy="实例正在运行或备份中，请先停止同一实例的其他服务或等待备份完成";
+    constexpr auto inaccessible="无法锁定实例目录，请检查 .instance.lock 文件类型和读写权限";
+    fs::create_directories(home);
+    const auto file=home/".instance.lock";
+#ifdef _WIN32
+    // Match Python's msvcrt.locking at offset zero, including on an empty file.
+    handle=CreateFileW(file.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                       nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(handle==INVALID_HANDLE_VALUE)
+        throw std::runtime_error(GetLastError()==ERROR_SHARING_VIOLATION?busy:inaccessible);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!GetFileInformationByHandle(handle,&info)||(info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)){
+        CloseHandle(handle);
+        throw std::runtime_error(inaccessible);
+    }
+    OVERLAPPED offset{};
+    if(!LockFileEx(handle,LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY,0,1,0,&offset)){
+        const auto error=GetLastError();
+        CloseHandle(handle);
+        throw std::runtime_error(error==ERROR_LOCK_VIOLATION?busy:inaccessible);
+    }
+#else
+    fd=::open(file.c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(fd<0)throw std::runtime_error(inaccessible);
+    struct stat info{};
+    if(::fstat(fd,&info)!=0||!S_ISREG(info.st_mode)){
+        ::close(fd);
+        throw std::runtime_error(inaccessible);
+    }
+    if(::flock(fd,LOCK_EX|LOCK_NB)!=0){
+        const auto error=errno;
+        ::close(fd);
+        throw std::runtime_error(error==EWOULDBLOCK?busy:inaccessible);
+    }
+#endif
+}
+InstanceLock::~InstanceLock(){
+    // Do not unlink. A second process may already have opened the same inode.
+#ifdef _WIN32
+    OVERLAPPED offset{};
+    UnlockFileEx(handle,0,1,0,&offset);
+    CloseHandle(handle);
+#else
+    ::close(fd);
+#endif
+}
 std::string env(const char* name, std::string fallback) {
     auto p = std::getenv(name);
     return p && *p ? p : fallback;

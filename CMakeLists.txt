@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CompoundScale VERSION 1.5.0 LANGUAGES CXX)
+project(CompoundScale VERSION 1.7.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -23,7 +23,8 @@ add_library(core backend/platform.cpp backend/app/calendar.cpp backend/notes/ser
   backend/research/fiscal_ai.cpp backend/valuation/fiscal_math.cpp
   backend/research/evidence.cpp backend/research/lenses.cpp backend/research/review.cpp
   backend/research/integrations.cpp backend/research/statistics.cpp
-  backend/portfolio/ledger.cpp backend/portfolio/watch.cpp
+  backend/portfolio/ledger.cpp backend/portfolio/watch.cpp backend/portfolio/impact.cpp
+  backend/portfolio/tracking.cpp backend/research/decisions.cpp
   backend/valuation/valuation.cpp backend/storage/store.cpp backend/research/service.cpp)
 target_include_directories(core PUBLIC backend)
 target_include_directories(core SYSTEM PUBLIC third_party)
@@ -52,7 +53,7 @@ if(BUILD_TESTING)
   target_link_libraries(market_tests PRIVATE core)
   add_test(NAME market COMMAND market_tests)
   set_tests_properties(market PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-  foreach(test_name IN ITEMS platform financials forecast liquidity models percentiles hydro aluminum industry evidence lenses review ledger watch integrations statistics calendar disclosures source_trial fiscal fiscal_ai fiscal_math fiscal_quality fiscal_review)
+  foreach(test_name IN ITEMS platform financials forecast liquidity models percentiles hydro aluminum industry evidence lenses review ledger watch decisions impact integrations statistics calendar disclosures source_trial fiscal fiscal_ai fiscal_math fiscal_quality fiscal_review)
     add_executable(${test_name}_tests tests/${test_name}.cpp)
     target_link_libraries(${test_name}_tests PRIVATE core)
     add_test(NAME ${test_name} COMMAND ${test_name}_tests)

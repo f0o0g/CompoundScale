@@ -1,4 +1,5 @@
 import type {Field,Entry} from './industry'
+import type {TrackingSource} from './tracking'
 
 export const labels={bear:'悲观',base:'基准',bull:'乐观'}
 export type Case=keyof typeof labels
@@ -85,6 +86,7 @@ export interface Valuation{
 }
 export interface Evaluation{result:Results;valuation?:Valuation;review_hash:string}
 export interface Forecast extends FiscalLink{
+  tracking?:TrackingSource
   period:string;target_year:number;draft:Draft;context:Context;result:Results;review_hash:string
   listed:string;snapshot_id:string;request_id:string;revision:number;saved_at:string;ai?:Analysis;review_id:string;evidence_warning?:string
 }
@@ -248,9 +250,23 @@ export function addShareChange(d:Draft,s:Case){
   const changes=x.share_changes??=[]
   changes.push({date:'',delta:''})
 }
+const fullWindowInputs=['power','volume','inflow','rainfall','base_inflow','storage_start','water_loss']
+export function needsRemainingMonths(x:Inputs,key:string){
+  return x.method==='industry'&&Number(x.known_months)>0&&fullWindowInputs.includes(key)
+}
+// Keep a locked value and its citations intact, but never calculate a total
+// using that full-window estimate alongside the months already observed.
+export function operatingConflict(c:Context,d:Draft,scenarios:Case[]=cases){
+  for(const s of scenarios){
+    const x=d.scenarios[s]
+    if(!x)continue
+    const key=fullWindowInputs.find(k=>needsRemainingMonths(x,k)&&d.review[s+'.'+k]?.action==='adopt')
+    if(key)return {scenario:s,field:fields(c,x).find(f=>f.key===key)?.label||key}
+  }
+}
 export function canAdopt(x:Inputs,item:Suggestion){
   return item.status==='valid'&&Number.isFinite(item.value)&&item.refs.length>0&&
-    !(item.field==='shares_yi'&&x.share_changes?.length)
+    !(item.field==='shares_yi'&&x.share_changes?.length)&&!needsRemainingMonths(x,item.field)
 }
 export function choose(d:Draft,s:Case,key:string,action:Decision['action'],value:Entry='',proposal?:Suggestion){
   const x=d.scenarios[s],prior=d.review[s+'.'+key]

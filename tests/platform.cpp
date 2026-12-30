@@ -35,6 +35,16 @@ int main() try {
     for(const auto& entry:fs::directory_iterator(dir))
         if(entry.path()!=path)throw std::runtime_error("temporary file left behind");
 #endif
+    const auto home=dir/u8"本地 实例";
+    {
+        cs::InstanceLock owner(home);
+        cs::InstanceLock independent(dir/"another");
+        bool blocked=false;
+        try{cs::InstanceLock duplicate(home);}
+        catch(const std::runtime_error& e){blocked=std::string(e.what()).find("实例正在运行")!=std::string::npos;}
+        if(!blocked)throw std::runtime_error("duplicate instance was not blocked");
+    }
+    cs::InstanceLock reopened(home);
     return 0;
 } catch(const std::exception& e){
     std::cerr<<e.what()<<"\n";

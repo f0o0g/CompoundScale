@@ -15,12 +15,25 @@ defineEmits<{back:[];alert:[plan:Plan]}>()
 const screen=ref<Screen>(),stock=ref<Detail>(),replay=ref<Plan>(),editor=ref<InstanceType<typeof Forecast>>()
 const busy=ref(false),error=ref(''),generation=ref(0)
 const fiscal=ref<InstanceType<typeof FiscalWorkbench>>(),single=ref(!!props.initial.fiscal)
+// Preserve a separate fiscal draft across tab switches until the user
+// changes the underlying stock, close date or market release in this view.
+let fiscalOrigin:Pick<Detail,'code'|'date'|'release_id'>|undefined=props.initial.fiscal
 let request=0
 function canLeave(){return editor.value?.canLeave()!==false&&fiscal.value?.canLeave()!==false}
 function openFiscal(link:FiscalLink){
   if(fiscal.value?.selectCompany(link.code,link.date,link.release_id,link.id)===false)return false
+  fiscalOrigin=stock.value||link
   single.value=true
   return true
+}
+function openSingle(){
+  if(single.value||busy.value)return
+  const s=stock.value
+  if(s&&(s.code!==fiscalOrigin?.code||s.date!==fiscalOrigin.date||s.release_id!==fiscalOrigin.release_id)){
+    if(fiscal.value?.followValuation(s.code,s.date,s.release_id)===false)return
+    fiscalOrigin={code:s.code,date:s.date,release_id:s.release_id}
+  }
+  single.value=true
 }
 function openMulti(){
   single.value=false
@@ -64,7 +77,7 @@ onMounted(()=>{if(!single.value)openMulti()})
         <h1>估值中心</h1>
         <div class="toggle models" role="group" aria-label="估值期限">
           <button :aria-pressed="!single" @click="openMulti">多年估值</button>
-          <button :aria-pressed="single" @click="single=true">单财年估值</button>
+          <button :aria-pressed="single" :disabled="busy" @click="openSingle">单财年估值</button>
         </div>
         <button v-if="returnTo" class="text" @click="$emit('back')"><Ico name="back"/>返回 {{returnTo}} 详情</button>
       </div>

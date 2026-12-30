@@ -8,6 +8,20 @@
 namespace cs {
 namespace fiscal_impl {
 namespace {
+// Model suggestions cover the entire forecast window. After actual months
+// are added, these inputs describe only the remaining months instead.
+void check_operating_window(const json& draft){
+    const auto& review=list(draft,"review");
+    if(review.empty())return;
+    for(const auto& [name,item]:draft.at("scenarios").items()){
+        if(item.value("method","")!="industry"||!(number(item,"known_months")>0))continue;
+        for(const auto* field:{"power","volume","inflow","rainfall","base_inflow","storage_start","water_loss"}){
+            const auto key=name+"."+field;
+            require(!review.contains(key)||review.at(key).value("action","")!="adopt",
+                    "已单列实际月份，不能直接采纳整段经营量。请按剩余月份核对并填写修改理由。");
+        }
+    }
+}
 const json& advice(const json& state,const json& ctx,const json& draft){
     static const json blank=nullptr;
     auto id=draft.value("ai_id","");
@@ -138,6 +152,7 @@ json save_price(const Market& market,json& state,const json& body,const fs::path
     field(params,"pe_reason",4000);
     require(params.value("ex_dividend",false),"请确认除息口径");
     for(auto k:{"return_pct","safety_pct","reduce_pct","exit_pct"})require(number(params,k).is_number(),"请完整填写个人回报及复核门槛");
+    check_operating_window(r.at("draft"));
     auto calc=fiscal_calculate(r.at("context"),r.at("draft"));
     require(calc==r.at("result"),"预测公式或计算结果已变化，请复制后重新确认");
     auto price=fiscal_prices(r.at("context"),calc,params);
@@ -206,6 +221,7 @@ json fiscal(const Market& m,json& state,const std::string& action,const json& bo
     require(draft.is_object(),"请填写情景");
     for(auto k:{"target_year","listed","share_class"})if(body.contains(k))require(body.at(k)==ctx.at(k),"身份或年度不匹配");
     const auto& ai=advice(state,ctx,draft);
+    check_operating_window(draft);
     auto result=fiscal_calculate(ctx,draft);
     auto inputs=draft;
     inputs.erase("note");
@@ -227,6 +243,10 @@ json fiscal(const Market& m,json& state,const std::string& action,const json& bo
               {"confirmed_by","owner"},{"revision",ctx.at("revision").get<int>()+1},{"saved_at",when},
               {"draft",draft},{"result",std::move(result)},{"context",ctx},{"method",ai.is_null()?"manual":"assisted"}};
     if(!ai.is_null())row["ai"]=ai;
+    if(body.contains("tracking")){
+        const auto& origin=body.at("tracking");
+        for(auto k:{"valuation_id","revision","change_ids","checked"})row["tracking"][k]=origin.at(k);
+    }
     for(auto k:{"date","listed","period","target_year","release_id","snapshot_id","stage"})row[k]=ctx.at(k);
     archive(state,key).push_back(row);
     return row;

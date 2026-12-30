@@ -2,12 +2,13 @@
 import {computed,ref,watch} from 'vue'
 import {num} from './api'
 import {routes} from './industry'
-import {actions,addShareChange,canAdopt,cases,choose,compatible,copy,decision,fields,labels,switchMethod,unlistedPayments,windowName,
+import {actions,addShareChange,canAdopt,cases,choose,compatible,copy,decision,fields,labels,needsRemainingMonths,operatingConflict,switchMethod,unlistedPayments,windowName,
   type Context,type Draft,type Analysis,type Case,type Method} from './fiscal'
 const props=defineProps<{context:Context;draft:Draft;original?:Draft;ai?:Analysis;readonly:boolean}>()
 const emit=defineEmits<{removed:[scenario:Case]}>()
 const scenario=ref<Case>('base')
 const x=computed(()=>props.draft.scenarios[scenario.value]!)
+const baseConflict=computed(()=>!!operatingConflict(props.context,props.draft,['base']))
 const announced=computed(()=>unlistedPayments(props.context,x.value))
 function addAnnouncements(){
   const existing=x.value.dividends??=[]
@@ -91,7 +92,7 @@ function refs(key:string,id:string,e:Event){
       </label>
       <div v-if="!readonly" class="inline">
         <template v-if="scenario==='base'">
-          <button v-for="s in cases.filter(k=>!draft.scenarios[k])" :key="s" @click="addScenario(s,true)">复制到{{labels[s]}}</button>
+          <button v-for="s in cases.filter(k=>!draft.scenarios[k])" :key="s" :disabled="baseConflict" @click="addScenario(s,true)">复制到{{labels[s]}}</button>
         </template>
         <button v-else @click="removeScenario(scenario)">移除{{labels[scenario]}}情景</button>
       </div>
@@ -128,6 +129,7 @@ function refs(key:string,id:string,e:Event){
             </div>
           </div>
           <p v-if="f.key==='shares_yi'&&x.share_changes?.length&&suggestions[f.key]" class="warn">已列股本变动，请核对年初股数。AI 建议为全年加权平均数，不能直接采纳。</p>
+          <p v-if="suggestions[f.key]&&needsRemainingMonths(x,f.key)" class="warn">已单列实际月份，AI 建议覆盖整个待估期。请只填剩余月份的数值，并说明修改理由。</p>
           <p v-if="!readonly&&row(f.key)?.locked&&row(f.key)?.action==='edit'&&!row(f.key)?.reason.trim()" class="warn">请先解除锁定，核对保留值并填写修改理由。</p>
           <label v-if="row(f.key)?.action==='edit'||(f.key==='eps_override'&&x[f.key]!=null)||row(f.key)?.reason" class="why">
             修改理由<input :value="row(f.key)?.reason" :disabled="readonly||row(f.key)?.locked" @input="explain(f.key,$event)">

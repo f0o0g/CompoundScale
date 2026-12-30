@@ -81,9 +81,17 @@ json rows(const fs::path& dir,const string& key,const string& api,json params,co
 }
 }
 Credentials credentials(const fs::path& dir,const string& provider){
+    // Restored files can contain working provider credentials. Ignore both
+    // environment and file secrets in an isolated recovery instance.
+    if(fs::exists(dir.parent_path()/".restore-offline.json"))return {"","none","",false};
     return resolve(settings(dir),provider);
 }
 json integrations(const fs::path& dir,const json& body,const ProviderCall& call){
+    if(fs::exists(dir.parent_path()/".restore-offline.json")){
+        require(body.empty(),"隔离恢复期间禁止外部接口操作");
+        return {{"deepseek",{{"configured",false},{"source","none"},{"model","deepseek-flash"}}},
+                {"tushare",{{"configured",false},{"source","none"},{"enabled",false}}}};
+    }
     auto config=settings(dir);
     if(body.empty())return status(config);
     string provider=body.at("provider"),action=body.at("action");

@@ -3,7 +3,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {addShareChange,cases,choose,cleanPrices,copy,decision,draftRequest,fields,identity,linked,matches,newDraft,newPrices,
   prefill,priceIssue,priceRequest,quoteMatches,reviewRecord,savedForecast,snapshot,sources,suggestedPrices,
-  newReview,reviewInput,switchMethod,unlistedPayments,windowName,fiscalYears} from '../web/src/fiscal.ts'
+  newReview,operatingConflict,reviewInput,switchMethod,unlistedPayments,windowName,fiscalYears} from '../web/src/fiscal.ts'
 
 test('fiscal years group the preceding annual report with up to three in-year reports',()=>{
   const periods=['2026-03-31','2026-09-30','2025-12-31','2026-06-30','2026-03-31','2026-12-31','2024-12-31']
@@ -129,6 +129,40 @@ test('adoption retains citations and extra evidence, but moving a shared field t
   switchMethod(context,d,'base','detail')
   assert.equal(d.scenarios.base.revenue,42)
   assert.deepEqual(d.review['base.revenue'],{action:'edit',reason:'',locked:true,evidence_ids:['a','b','manual']})
+})
+
+test('full-window operating suggestions cannot be added to known monthly sales',()=>{
+  for(const key of ['power','inflow','rainfall','base_inflow','storage_start','water_loss','volume']){
+    const c={...context,code:key==='volume'?'601600':'600900',modes:[{fields:[{key,unit:'单位'},{key:'tariff',unit:'单位'}]}]}
+    const qty={...suggestion,field:key,unit:'单位'}
+    const ai={...analysis,method:'industry',industry_mode:0,suggestions:[qty,{...qty,field:'tariff'}]}
+    const d=newDraft()
+    switchMethod(c,d,'base','industry',0)
+    choose(d,'base','known_months','manual',1)
+    prefill(c,d,ai)
+    const x=d.scenarios.base
+    assert.equal(x[key],undefined,key)
+    assert.equal(x.tariff,42)
+    choose(d,'base',key,'adopt','',qty)
+    assert.equal(x[key],undefined)
+    choose(d,'base','known_months','manual',0)
+    choose(d,'base',key,'adopt','',qty)
+    assert.equal(x[key],42)
+    assert.equal(operatingConflict(c,d),undefined)
+    const row=decision(d,'base',key)
+    row.locked=true
+    choose(d,'base','known_months','manual',1)
+    assert.deepEqual(operatingConflict(c,d),{scenario:'base',field:key})
+    assert.equal(x[key],42)
+    assert.deepEqual(row.evidence_ids,['a','b'])
+    d.scenarios.bear=copy(x)
+    d.review['bear.'+key]=copy(row)
+    assert.deepEqual(operatingConflict(c,d,['base']),{scenario:'base',field:key})
+    row.locked=false
+    choose(d,'base',key,'edit',32)
+    assert.equal(operatingConflict(c,d,['base']),undefined)
+    assert.deepEqual(operatingConflict(c,d),{scenario:'bear',field:key})
+  }
 })
 
 test('a suggested annual average cannot be used directly as the opening share count',()=>{

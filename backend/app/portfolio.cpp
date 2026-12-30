@@ -1,11 +1,68 @@
 #include "app/app.hpp"
 #include "portfolio/ledger.hpp"
 #include "portfolio/watch.hpp"
+#include "portfolio/tracking.hpp"
+#include "research/fiscal.hpp"
+#include "research/decisions.hpp"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
 namespace cs {
+json App::tracking(const json& body,bool save){
+    std::scoped_lock lock(research_mutex,portfolio_mutex,market_mutex);
+    const auto code=body.at("code").get<std::string>();
+    auto stored=store.portfolio("watch");
+    auto& book=stored.at("data");
+    auto revision=stored.at("revision").get<long long>();
+    if(!book.empty()&&watch_refresh(*current,book)){
+        store.save_portfolio("watch",revision++,book);
+    }
+    if(save){
+        if(!body.at("revision").is_number_integer()||body.at("revision")!=revision||
+           body.at("release_id")!=current->version)
+            throw std::invalid_argument("行情、提醒或跟踪版本已更新，请刷新后重新核对");
+        tracking_change(*current,book,state,body);
+        watch_refresh(*current,book);
+        store.save_portfolio("watch",revision++,book);
+    }
+    return tracking_view(*current,book,code,revision);
+}
+
+json App::decision_log(const json& body,bool save){
+    std::scoped_lock lock(research_mutex,portfolio_mutex,market_mutex);
+    const auto ledger=store.portfolio("ledger");
+    if(!save)return decisions(*current,state,ledger.at("data"),body,false);
+    auto next=state;
+    auto out=decisions(*current,next,ledger.at("data"),body,true);
+    if(next!=state){
+        store.save(next);
+        state=std::move(next);
+    }
+    return out;
+}
+
+json App::save_trial(const json& body){
+    std::scoped_lock lock(research_mutex,portfolio_mutex,market_mutex);
+    const auto token=fiscal_impl::field(body,"request_id");
+    for(const auto& old:fiscal_impl::list(state,"fiscal_versions"))
+        if(old.at("request_id")==token){
+            fiscal_impl::require(old.at("request_hash")==sha256(body.dump()),"提交内容已改变，请重新核对");
+            return old;
+        }
+    auto stored=store.portfolio("watch");
+    if(watch_refresh(*current,stored.at("data"))){
+        store.save_portfolio("watch",stored.at("revision"),stored.at("data"));
+        throw std::invalid_argument("跟踪依据已更新，请重新核对");
+    }
+    check_tracking_source(*current,stored,body);
+    auto next=state;
+    auto out=fiscal(*current,next,"save",body,store.dir/"private");
+    store.save(next);
+    state=std::move(next);
+    return out;
+}
+
 bool App::sync_watch() noexcept {
     // The same subscription is also checked on read, so an interrupted
     // publication or a temporary write failure can be retried safely.

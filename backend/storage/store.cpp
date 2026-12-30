@@ -27,6 +27,8 @@ struct Db {
 };
 #endif
 Store::Store(fs::path root):dir(std::move(root)),pg(!env("CS_DATABASE_URL").empty()){
+    if(pg&&fs::exists(dir/".restore-offline.json"))
+        throw std::runtime_error("隔离恢复目录禁止连接数据库，请先清空 CS_DATABASE_URL");
     fs::create_directories(dir/"releases");
     fs::create_directories(dir/"private");
     if(pg){

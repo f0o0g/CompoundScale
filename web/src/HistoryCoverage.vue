@@ -3,14 +3,14 @@ import {computed,onUnmounted,ref,watch} from 'vue'
 import {api,errorText,params} from './api'
 import {exportCoverage,jobLabels,period,type DateGap,type HistoryJob,type HistoryReport,type HistoryRow} from './coverage'
 
-const props=defineProps<{active:boolean;full:boolean;release:string}>()
+const props=defineProps<{active:boolean;full:boolean;release:string;recovery?:boolean}>()
 const emit=defineEmits<{published:[]}>()
 const data=ref<HistoryReport>(), job=ref<HistoryJob>({status:'idle'})
 const loading=ref(false), pending=ref(false), error=ref(''), jobError=ref('')
 const start=ref(''),end=ref(''),query=ref(''),category=ref(''),page=ref(1),expanded=ref('')
 const dirty=computed(()=>data.value?.start!==start.value||data.value?.end!==end.value)
 const running=computed(()=>job.value.status==='running'||job.value.status==='paused')
-const blocked=computed(()=>!props.full||dirty.value||loading.value||pending.value||running.value||!!jobError.value||!!error.value)
+const blocked=computed(()=>props.recovery||!props.full||dirty.value||loading.value||pending.value||running.value||!!jobError.value||!!error.value)
 const categories=[
   {name:'行情有缺口',match:(r:HistoryRow)=>r.missing>0},
   {name:'仅有单日行情',match:(r:HistoryRow)=>r.priced===1},
@@ -45,6 +45,7 @@ async function inspect(from=start.value,to=end.value){
   finally{if(id===seq)loading.value=false}
 }
 async function check(body?:object){
+  if(body&&props.recovery)return
   const id=++jobSeq,wasRunning=running.value
   window.clearTimeout(timer)
   jobError.value='';pending.value=true
@@ -52,7 +53,7 @@ async function check(body?:object){
     const next=await (body?api<HistoryJob>('/history/jobs','POST',body):api<HistoryJob>('/history/jobs'))
     if(id!==jobSeq)return
     job.value=next
-    if(next.status==='running')timer=window.setTimeout(()=>check(),3000)
+    if(!props.recovery&&next.status==='running')timer=window.setTimeout(()=>check(),3000)
     if((wasRunning||body)&&!running.value){
       if(next.status==='success'||next.status==='partial')emit('published')
       if(!dirty.value)void inspect()
@@ -80,7 +81,7 @@ onUnmounted(()=>{seq++;jobSeq++;window.clearTimeout(timer)})
       <div class="inline"><h2>历史数据与补采</h2><span class="tag">{{jobLabels[job.status]}}</span></div>
       <div class="inline">
         <button class="text" @click="check()" :disabled="pending"><Ico name="refresh"/>检查进度</button>
-        <button v-if="running&&!job.publishing" @click="check({action:job.status==='paused'?'resume':'pause',id:job.id})" :disabled="pending">
+        <button v-if="running&&!job.publishing" @click="check({action:job.status==='paused'?'resume':'pause',id:job.id})" :disabled="recovery||pending">
           {{job.status==='paused'?'继续补采':'暂停补采'}}</button>
       </div>
     </div>
@@ -104,7 +105,8 @@ onUnmounted(()=>{seq++;jobSeq++;window.clearTimeout(timer)})
       <button @click="collect([])" :disabled="blocked">全市场补采</button>
     </div>
     <p class="notice" role="alert" v-if="error">{{error}} <button class="text" @click="inspect()">重新核对</button></p>
-    <p v-if="!full" class="notice">历史补采需要沪市全市场批次。当前可查看已发布的覆盖情况。</p>
+    <p v-if="recovery" class="muted">隔离恢复期间仅可核对历史覆盖情况和导出复核清单，补采已停用。</p>
+    <p v-else-if="!full" class="notice">历史补采需要沪市全市场批次。当前可查看已发布的覆盖情况。</p>
     <template v-if="data">
       <p v-if="dirty" class="notice">日期已修改，请先核对区间。下方仍显示上次结果。</p>
       <div class="proof">

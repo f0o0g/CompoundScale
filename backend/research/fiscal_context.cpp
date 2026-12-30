@@ -88,6 +88,7 @@ void card(json& ctx,string id,string title,string body,string group,string statu
 void attach(json& ctx,const json& state,const fs::path& dir){
     const string day=ctx.at("date");
     std::set<string> seen;
+    std::map<string,std::set<string>> excerpts;
     size_t bytes=0;
     for(const auto& item:ctx.at("materials")){
         auto id=field(item,"id"),pub=field(item,"pub"),p=field(item,"period");
@@ -117,8 +118,13 @@ void attach(json& ctx,const json& state,const fs::path& dir){
                 require((group=="operations"||group=="filings"||group=="dividends"||group=="shares")&&
                         valid_date(date)&&date<=day&&published(stamp)&&visible(stamp,day)&&!r.at("values").value("cancelled",false),
                         "归档资料未到可用时点或已被撤销");
-                const auto ref=sha256(json::array({r.at("sha256"),r.at("locator"),group,stamp}).dump());
-                if(!seen.insert(ref).second)continue;
+                // One source table can report several periods, metrics or operating scopes.
+                // Keep the original card ID for a single excerpt so old snapshots still match.
+                const auto origin=sha256(json::array({r.at("sha256"),r.at("locator"),group,stamp}).dump());
+                const auto content=json::array({date,r.at("values"),r.at("units")}).dump();
+                auto& entries=excerpts[origin];
+                if(!entries.insert(content).second)continue;
+                const auto ref=entries.size()==1?origin:sha256(origin+content);
                 card(ctx,"archive-"+ref,"授权摘录 · "+field(r,"provider"),r.at("values").dump()+" · "+field(r,"units"),
                      group,"pending",date,stamp,field(r,"source",512),{{"document_id",id},{"sha256",doc.at("sha256")},
                      {"locator",field(r,"locator",512)},{"captured_at",field(r,"captured_at")},{"raw_sha256",field(r,"sha256")}});

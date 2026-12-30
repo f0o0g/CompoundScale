@@ -1,4 +1,4 @@
-export interface Session {username:string;demo:boolean;mode:string;deepseek_enabled:boolean;can_manage_notes:boolean}
+export interface Session {username:string;demo:boolean;mode:string;deepseek_enabled:boolean;can_manage_notes:boolean;recovery?:boolean}
 export interface Job {
   id?:string;status:'idle'|'running'|'waiting'|'failed'|'success';message?:string;updated_at?:string;scope?:string
   progress?:string;watch_warning?:boolean;phase?:'close'|'late'|'manual';trigger?:'manual'|'scheduled'|'catchup'|'retry'

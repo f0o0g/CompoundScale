@@ -1,4 +1,5 @@
 import type {Basis,Key} from './api'
+import type {Track} from './tracking'
 
 export const priceKeys=['buy','review','exit'] as const
 export const ratios=['pe_max','pb_max','yield_min'] as const
@@ -11,9 +12,11 @@ export type WatchItem=Settings&{
   name:string;industry:string;plan_date:string;plan_saved_at:string;irr_pct:number|null
   close:number|null;pe:number|null;pb:number|null;yield:number|null;reason:Partial<Record<Key,string>>
   period:string;active:Rule[];added_at:string
+  fiscal?:Omit<Track,'changes'|'fields'>
 }
 export interface Alert {
-  id:string;code:string;name:string;date:string;created_at:string;kind:Rule|'report';title:string;message:string
+  id:string;code:string;name:string;date:string;created_at:string;kind:Rule|'report'|'fiscal_pending'|'fiscal_buy'|'fiscal_review'|'fiscal_exit';title:string;message:string
+  valuation_id?:string
   value:number|null;threshold:number|null;basis:Basis;read:boolean;release_id:string
 }
 export interface WatchList {

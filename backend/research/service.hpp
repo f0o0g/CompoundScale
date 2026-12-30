@@ -9,6 +9,6 @@ namespace cs {
 // mutations. persist must durably save the reservation before a billable request.
 nlohmann::json research(nlohmann::json& state, const std::string& method,
                          const std::string& path, const nlohmann::json& body,
-                         const std::string& dir, const std::function<void()>& persist = {},
+                         const fs::path& dir, const std::function<void()>& persist = {},
                          const nlohmann::json& market_evidence = nullptr,const ProviderCall& call = {});
 }

@@ -133,6 +133,22 @@ int main()try{
     ledger_change(multiple,split,{{"action","risk"},{"code","600900"},{"risk",""}});
     near(group(ledger_view(multiple,split),"risk","shared")["weight_pct"],50);
 
+    // A stale quote is insufficient if the day's roster excludes the holding.
+    auto withRoster=raw;
+    withRoster["rosters"]["2025-10-31"]={{"source","fixture"},{"members",{
+        {"601600",companies[1].at("listed")},{"600001",companies[2].at("listed")}}}};
+    Market restricted(withRoster,"","real");
+    json historical=split;
+    auto unpriced=ledger_view(restricted,historical);
+    check(unpriced.at("missing")==json::array({"600900"})&&unpriced["summary"]["value"].is_null(),
+          "off-roster stock was valued using a stale quote");
+    near(unpriced["summary"]["cost"],300);
+    reject(restricted,historical,trade("buy",1,10,0,"2025-10-31"));
+    reject(restricted,historical,trade("sell",1,10,0,"2025-10-31"));
+    ledger_change(restricted,historical,trade("buy",1,10,0,"2025-10-30"));
+    ledger_change(restricted,historical,dividend(1.23));
+    near(ledger_view(restricted,historical)["summary"]["dividends"],1.23);
+
     companies[2]["quotes"][1]["close"]=nullptr;
     auto missing=ledger_view(Market(raw,"","real"),split);
     check(missing["missing"]==json::array({"600001"}),"missing price");

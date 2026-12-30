@@ -196,6 +196,17 @@ class SourceTrial(unittest.TestCase):
         first.update(raw_path="../notice.txt")
         self.reject(self.vendor)
 
+    def test_dividend_values_must_agree_after_unit_conversion(self):
+        event = self.stock["dividends"][0]
+        event.update(dps_a=0.733, cash_a=1.466, base_a=2)
+        stock, = self.convert(self.vendor)["securities"]
+        self.assertEqual(stock["dividends"][0]["cash_a"], 14660)
+        for change in (dict(dps_a=7.33), dict(per_ten=0.733), dict(cash_a=14.66),
+                       dict(dps_a=None, base_a=1), dict(per_ten=None, cash_a=1.47)):
+            with self.subTest(change=change):
+                altered = dict(self.stock, dividends=[dict(event, **change)])
+                self.reject(dict(self.vendor, securities=[altered]))
+
     def test_sensitive_data_is_not_forwarded_or_echoed_on_failure(self):
         self.stock["filings"][0]["source"] = "https://example.invalid/?token=placeholder"
         write_json(self.path, self.vendor)

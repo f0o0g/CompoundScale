@@ -9,7 +9,7 @@ import Positions from './Positions.vue'
 import StockPicker from './StockPicker.vue'
 
 const props=defineProps<{active:boolean;release:string}>()
-const emit=defineEmits<{notify:[message:string,code?:string];open:[code:string,day:string,release:string,basis:Basis,metric?:Key];valuation:[code:string,day:string,release:string]}>()
+const emit=defineEmits<{notify:[message:string,code?:string];open:[code:string,day:string,release:string,basis:Basis,metric?:Key];valuation:[code:string,day:string,release:string];tracking:[code:string,day:string,release:string,id:string]}>()
 const tabs={watch:'自选股',alerts:'提醒中心',ledger:'持仓与收益'}
 type Tab=keyof typeof tabs
 const page=ref<Tab>('watch'),book=ref<WatchList>(),pool=ref<Stock[]>([]),poolRelease=ref('')
@@ -20,14 +20,16 @@ const editing=ref<{code:string;name:string;item?:WatchItem;plan?:Plan;revision:n
 const items=computed(()=>book.value?.items||[])
 const codes=computed(()=>items.value.map(x=>x.code))
 const unread=computed(()=>book.value?.unread||0)
-const matched=computed(()=>items.value.filter(x=>x.active.length))
+const isMatched=(x:WatchItem)=>x.active.length||x.fiscal?.active.length
+const matched=computed(()=>items.value.filter(isMatched))
+const pending=computed(()=>items.value.filter(x=>x.fiscal?.pending))
 const ready=computed(()=>!!book.value&&!saving.value)
 const groups=computed(()=>[...new Set(items.value.map(x=>x.group).filter(Boolean))])
 const available=computed(()=>{
   const watched=new Set(codes.value)
   return pool.value.filter(s=>!watched.has(s.code))
 })
-const shown=computed(()=>items.value.filter(x=>(!onlyActive.value||x.active.length)&&
+const shown=computed(()=>items.value.filter(x=>(!onlyActive.value||isMatched(x))&&
   (!group.value||x.group===group.value)&&[x.code,x.name,x.note,x.industry,x.group].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
 const alerts=computed(()=>(book.value?.alerts||[]).filter(a=>(!onlyUnread.value||!a.read)&&(!alertType.value||a.kind===alertType.value)))
 const endpoint='/portfolio/watch'
@@ -68,10 +70,12 @@ function onVisible(){if(!document.hidden)void refresh()}
 onMounted(()=>{
   void refresh();timer=window.setInterval(onVisible,60000)
   document.addEventListener('visibilitychange',onVisible)
+  window.addEventListener('cs-watch-changed',refresh)
 })
 onUnmounted(()=>{
   ++serial;++poolSerial;window.clearInterval(timer)
   document.removeEventListener('visibilitychange',onVisible)
+  window.removeEventListener('cs-watch-changed',refresh)
 })
 watch([onlyUnread,alertType],()=>limit.value=20)
 function canLeave(){return !saving.value&&editor.value?.canLeave()!==false&&positions.value?.canLeave()!==false}
@@ -133,6 +137,12 @@ function open(code:string,day=book.value!.date,release=book.value!.release_id,ba
   emit('open',code,day,release,basis??items.value.find(s=>s.code===code)?.basis??'rolling',metric)
 }
 function value(code:string){emit('valuation',code,book.value!.date,book.value!.release_id)}
+function track(code:string,id:string){
+  if(book.value)emit('tracking',code,book.value.date,book.value.release_id,id)
+}
+function fiscalStatus(s:WatchItem){
+  return s.fiscal?.invalid?'待复核 · 原价已失效':s.fiscal?.pending?'待复核 · 已暂停估值价格提醒':s.enabled?'跟踪中':'提醒已暂停'
+}
 const stale=computed(()=>editing.value&&(editing.value.revision!==book.value?.revision||editing.value.release!==book.value?.release_id))
 function ruleText(s:WatchItem,k:Rule){
   return abbreviations[k]+' '+labelLimit(k)+' '+formatLimit(s[k])+unit(k)
@@ -145,6 +155,7 @@ function exportWatch(){
     lines.push('## '+s.code+' '+s.name+' · '+(s.group||'未分组'),'',
       '收盘 '+num(s.close)+' 元 · '+(s.basis==='rolling'?'滚动':'年报')+' · PE '+num(s.pe)+' · PB '+num(s.pb)+' · 总额股息率 '+(s.yield==null?'—':num(s.yield)+'%'),
       s.plan_id?'估值日期 '+s.plan_date+' · '+s.plan_id+' · 预期年化 '+num(s.irr_pct)+'%':'',
+      s.fiscal?'单财年估值 '+s.fiscal.date+' · '+s.fiscal.valuation_id+' · '+fiscalStatus(s):'',
       s.enabled?'已启用':'暂停提醒',s.reports?'跟踪财报':'',
       ...[...priceKeys,...ratios].filter(k=>s[k]!=null).map(k=>'- '+ruleText(s,k)+(s.active.includes(k)?'（已满足）':'')),
       '',s.note,'')
@@ -232,6 +243,16 @@ function exportWatch(){
               </template>
               <small v-if="s.plan_id">估值快照 {{s.plan_date}}</small>
             </div>
+            <div v-if="s.fiscal" class="inline annual-track" :class="{pending:s.fiscal.pending}">
+              <strong>{{s.fiscal.target_year}} 财年 · {{fiscalStatus(s)}}</strong>
+              <span>估值日 {{s.fiscal.date}}</span>
+              <template v-if="!s.fiscal.pending">
+                <span v-for="k in priceKeys" :key="k" :class="['chip',{hit:s.fiscal.active.includes(k)}]">
+                  {{abbreviations[k]}} {{s.fiscal[k]==null?'—':labelLimit(k)+' '+formatLimit(s.fiscal[k])+'元'}}{{s.fiscal.active.includes(k)?' ✓':''}}
+                </span>
+              </template>
+              <button class="text" @click="track(s.code,s.fiscal.valuation_id)">{{s.fiscal.pending?'核对变化':'基本面跟踪'}} ↗</button>
+            </div>
             <p v-if="s.note" class="note">{{s.note}}</p>
             <p v-if="s.close==null||s.pe==null||s.pb==null||s.yield==null" class="muted">{{[s.close==null?'无当日收盘价':'',s.reason?.pe,s.reason?.pb,s.reason?.yield].filter(Boolean).join(' · ')}}</p>
           </article>
@@ -244,11 +265,18 @@ function exportWatch(){
         <div class="inline"><h2>网页提醒</h2><span class="tag">{{unread}} 条未读</span></div>
         <div class="inline">
           <select v-model="alertType" aria-label="提醒类型">
-            <option value="">全部类型</option><option v-for="(name,k) in labels" :key="k" :value="k">{{name}}</option><option value="report">财报更新</option>
+            <option value="">全部类型</option><option value="fiscal_pending">单财年估值待复核</option>
+            <option v-for="k in priceKeys" :key="k" :value="'fiscal_'+k">单财年 · {{labels[k]}}</option>
+            <option v-for="(name,k) in labels" :key="k" :value="k">{{name}}</option><option value="report">财报更新</option>
           </select>
           <label class="check"><input type="checkbox" v-model="onlyUnread">只看未读</label>
           <button :disabled="!unread||saving" @click="change({action:'read_all'})">全部标为已读</button>
         </div>
+      </div>
+      <div v-if="pending.length" class="inline annual-track pending">
+        <strong>待复核 {{pending.length}} 家</strong>
+        <button v-for="s in pending" :key="s.code" class="text" @click="track(s.code,s.fiscal!.valuation_id)">{{s.name}} ↗</button>
+        <small>标为已读后仍暂停该版本的价格提醒。</small>
       </div>
       <p class="muted">交易日收盘后，行情发布时检查提醒。相同条件连续满足只提醒一次。移出自选后保留原有消息。</p>
       <div class="empty" v-if="!alerts.length">{{book.alerts.length?'当前筛选下没有提醒':'暂无提醒。请在自选股中设置要观察的条件。'}}</div>
@@ -259,6 +287,7 @@ function exportWatch(){
           <small>{{a.code}} · {{a.date}} 收盘　记录于 {{a.created_at}}</small>
         </div>
         <div class="inline">
+          <button v-if="a.valuation_id" class="text" @click="track(a.code,a.valuation_id)">查看估值依据</button>
           <button class="text" @click="open(a.code,a.date,a.release_id,a.basis,a.kind)">查看当日数据</button>
           <button v-if="!a.read" @click="change({action:'read',id:a.id})" :disabled="saving">标为已读</button>
         </div>
@@ -298,6 +327,9 @@ function exportWatch(){
 .switch{font-size:12px;min-height:28px;padding:3px 8px}
 .chip{padding:4px 8px;border-radius:5px;background:#f1f4f2;color:#566960}
 .chip.hit{color:#81551f;background:#fff0ca;font-weight:600}
+.annual-track{font-size:13px;padding:9px 12px;border-radius:8px;background:#f2f8f5;gap:10px}
+.annual-track.pending{color:#855113;background:#fff5e3}
+.watch-row .annual-track button{margin-left:auto}
 .note{color:var(--muted);white-space:pre-wrap;font-size:13px}
 .event{border:1px solid var(--line);padding:16px;border-radius:10px}
 .event p{margin:4px 0}

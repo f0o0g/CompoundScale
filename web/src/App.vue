@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,onMounted,onUnmounted,nextTick} from 'vue'
+import {computed,defineAsyncComponent,ref,onMounted,onUnmounted,nextTick} from 'vue'
 import {api,params,errorText,type Session,type Screen,type ScreenSummary,type Job,type View,type Basis,type Key} from './api'
 import {jobAlert,jobLabel} from './daily'
 import Screener from './Screener.vue'
@@ -8,12 +8,12 @@ import ValuationCenter from './ValuationCenter.vue'
 import Research from './Research.vue'
 import type {IndustryAnchor} from './industry'
 import type {FiscalLink} from './fiscal'
-import Settings from './Settings.vue'
 import HistoryCoverage from './HistoryCoverage.vue'
 import Notes from './Notes.vue'
 import Portfolio from './Portfolio.vue'
 import type {Plan} from './forecast'
 
+const Settings=defineAsyncComponent(()=>import('./Settings.vue'))
 const tabs = [{key:'screen',name:'股票筛选'},{key:'chart',name:'估值中心'},{key:'book',name:'研究工作台'},{key:'portfolio',name:'我的组合'},{key:'notes',name:'笔记'},{key:'gear',name:'设置与任务'}]
 const valuation=ref<{code:string;date:string;anchor?:IndustryAnchor;release?:string;fiscal?:FiscalLink}>()
 const portfolio=ref<InstanceType<typeof Portfolio>>()
@@ -32,7 +32,7 @@ function leaveEditor(){return !unsaved.value||window.confirm('笔记有未保存
 const session=ref<Session>(),tab=ref('screen'),username=ref('owner'),password=ref(''),authError=ref(''),checking=ref(true),signing=ref(false)
 const data=ref<Screen>(),date=ref(''),basis=ref<Basis>('rolling'),view=ref<View>('a'),universe=ref('all'),code=ref('')
 const busy=ref(false),error=ref(''),job=ref<Job>({status:'idle'}),refreshing=ref(false)
-const research=ref({code:'',date:'',release:'',seq:0,stats:false})
+const research=ref<{code:string;date:string;release:string;seq:number;stats:boolean;tracking?:boolean;valuation_id?:string}>({code:'',date:'',release:'',seq:0,stats:false})
 const revision=ref(0)
 const jobError=ref(''),updateNotice=computed(()=>jobAlert(job.value))
 const newRelease=computed(()=>!!data.value&&!!job.value.current_release_id&&data.value.release_id!==job.value.current_release_id)
@@ -108,7 +108,7 @@ async function replayScreen(saved:ScreenSummary){
 }
 function loadNewest(){void load({date:''})}
 async function checkJob(action:'status'|'refresh'|'retry'='status',jobId=''){
-  if(!session.value||submitting)return
+  if(!session.value||submitting||(session.value.recovery&&action!=='status'))return
   const serial=++jobSerial
   window.clearTimeout(poll)
   submitting=action!=='status'
@@ -192,6 +192,10 @@ function startResearch(stats=false){
   research.value={...context,seq:research.value.seq+1,stats}
   void go('book')
 }
+function openTracking(symbol:string,day:string,release:string,valuation_id:string){
+  research.value={code:symbol,date:day,release,seq:research.value.seq+1,stats:false,tracking:true,valuation_id}
+  void go('book')
+}
 function valuePrediction(anchor:IndustryAnchor){
   if(center.value){
     if(!center.value.selectCompany(anchor.code,anchor.date,anchor.release,undefined,anchor))return
@@ -223,7 +227,7 @@ onUnmounted(()=>{
   <main v-else-if="!session" class="login">
     <section class="welcome">
       <div class="brand"><img src="/mark.svg" alt="">CompoundScale</div>
-      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.5</span>
+      <div><span class="eyebrow">INVESTMENT RESEARCH　 /　 V1.7</span>
         <h1>从每一笔数据，<br>看清企业价值。</h1><p>沪市 A 股 · 历史估值与基本面研究</p>
       </div>
       <svg viewBox="0 0 600 190" aria-hidden="true" class="terrain">
@@ -250,6 +254,9 @@ onUnmounted(()=>{
         <button @click="logout" title="退出登录" aria-label="退出登录"><Ico name="exit"/></button></div>
     </div></header>
     <main class="shell workspace">
+      <div v-if="session.recovery" class="notice inline" role="status">
+        <strong><Ico name="lock"/> 隔离恢复</strong><span>自动更新和外部请求已停用。当前查看的是恢复副本。</span>
+      </div>
       <div class="toast" v-if="toast" role="status">{{toast}}
         <button v-if="addedCode" @click="portfolioPage('watch',addedCode)">设置提醒</button>
         <button aria-label="关闭提示" @click="toast=''"><Ico name="close"/></button>
@@ -261,7 +268,7 @@ onUnmounted(()=>{
           <div><h1>股票筛选</h1><p class="muted">{{session.demo?'沪市 A 股 · 合成数据，仅用于验证':data?.universe_kind==='sse_a'?'沪市 A 股 · 主板与科创板':'沪市 A 股 · 已采集样本'}}　/　按交易日收盘时点筛选</p></div>
           <div class="inline">
             <small v-if="data">{{date?'固定日期':'行情日'}} {{data.date}}　发布于 {{data.updated_at.replace('T',' ').slice(0,16)}}</small>
-            <button class="primary" @click="checkJob('refresh')" :disabled="refreshing||busy"><Ico name="refresh" :class="{spin:refreshing}"/>{{refreshing?'更新中…':'刷新行情'}}</button>
+            <button class="primary" @click="checkJob('refresh')" :disabled="session.recovery||refreshing||busy"><Ico name="refresh" :class="{spin:refreshing}"/>{{refreshing?'更新中…':'刷新行情'}}</button>
           </div>
         </div>
         <div v-if="busy&&!data" class="panel empty">正在读取收盘数据…</div>
@@ -283,7 +290,7 @@ onUnmounted(()=>{
         <DetailView ref="detailPanel" :key="code+revision" :code="code" :release="detailSource?.release||data?.release_id" :initial-date="detailSource?.date||data?.date||date" :initial-view="detailSource?'a':view" :basis="detailSource?.basis||basis" :initial-metric="detailSource?.metric" :from-portfolio="!!detailSource" :watched="portfolio?.codes.includes(code)" :saving="!portfolio?.ready" @favorite="portfolio?.toggle(code)" @rules="portfolioPage('watch',code)" @back="go('screen')" @research="startResearch" @valuation="go('chart')"/>
       </div>
       <ValuationCenter v-if="valuation" v-show="tab==='chart'" ref="center" :initial="valuation" :stocks="data?.rows||[]" :session="session" :active="tab==='chart'" :latest-release="job.current_release_id||data?.release_id" :return-to="code" @back="go('screen')" @alert="p=>portfolioPage('watch',p.code,p)"/>
-      <Portfolio ref="portfolio" v-show="tab==='portfolio'" :active="tab==='portfolio'" :release="data?.release_id||''" @notify="notify" @open="portfolioDetail" @valuation="portfolioValue"/>
+      <Portfolio ref="portfolio" v-show="tab==='portfolio'" :active="tab==='portfolio'" :release="job.current_release_id||data?.release_id||''" @notify="notify" @open="portfolioDetail" @valuation="portfolioValue" @tracking="openTracking"/>
       <div v-if="openedResearch" v-show="tab==='book'">
         <Research ref="researchPanel" :session="session" :context="research" :active="tab==='book'" :stocks="data?.rows||[]" :release="data?.release_id||''" :date="data?.date||date" @value="valuePrediction" @fiscal="valueFiscal"/>
       </div>
@@ -291,10 +298,10 @@ onUnmounted(()=>{
       <Notes v-if="managing" admin @back="go('gear')" @dirty="unsaved=$event" @read="go('notes')"/>
       <Settings v-else-if="tab==='gear'" :job="job" :session="session" :data="data" :busy="refreshing"
         @refresh="checkJob('refresh')" @retry="checkJob('retry',$event)" @manage="go('gear',true)" @deepseek="session.deepseek_enabled=$event"/>
-      <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing"
+      <HistoryCoverage v-if="openedCoverage" v-show="tab==='gear'&&!managing" :active="tab==='gear'&&!managing" :recovery="session.recovery"
         :full="data?.universe_kind==='sse_a'" :release="job.current_release_id||data?.release_id||''" @published="historyPublished"/>
     </main>
-    <footer class="shell"><span>CompoundScale　/　V1.5</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
+    <footer class="shell"><span>CompoundScale　/　V1.7</span><span>北京时间　·　{{session.demo?'合成样本，不代表实际行情':'请对照原始披露核验数据'}}</span></footer>
   </template>
 </template>
 <style scoped>

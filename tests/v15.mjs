@@ -178,6 +178,24 @@ try{
   const ctx=await request('fiscal/context',{...meta,materials})
   assert(!JSON.stringify(ctx.cards).includes('DO_NOT_SEND'))
   assert(ctx.cards.some(c=>c.group==='operations'&&c.body.includes('generation')))
+  // Several indicators share one source table. Only an identical excerpt is redundant.
+  const lines=readFileSync(path,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line.slice(10)))
+  for(const row of lines)row.locator='p. 5'
+  const content=[...lines,lines[0]].map(r=>'CS-FISCAL '+JSON.stringify(r)).join('\n')
+  const table=new FormData()
+  table.append('file',new Blob([content]),'metrics.txt')
+  const doc=await request('documents',table)
+  const bundle=await request('fiscal/context',{...meta,materials:[{...materials[0],id:doc.id,indices:[0,1,2]}]})
+  const ops=bundle.cards.filter(c=>c.group==='operations'&&c.document_id===doc.id)
+  assert.equal(ops.length,2)
+  assert.equal(new Set(ops.map(c=>c.id)).size,2)
+  assert.ok(ops.some(c=>c.body.includes('weighted_shares')))
+  assert.ok(ops.some(c=>c.body.includes('generation')))
+  const monthly={method:'industry',mode:0,known_months:1,known_power:100,power:300}
+  const trial=(review,status=200)=>request('fiscal/evaluate',{...meta,materials,snapshot_id:ctx.snapshot_id,
+    draft:{scenarios:{base:monthly},review}},status)
+  await trial({'base.power':{action:'adopt'}},422)
+  await trial({'base.power':{action:'edit',reason:'剩余两个月'}})
   await request('fiscal/context',{...meta,code:'601600',materials},422)
   const info={...meta,materials,snapshot_id:ctx.snapshot_id,revision:ctx.revision}
   const preview=await request('fiscal/ai-preview',{...info,mode:'mock',purpose:'analysis',card_ids:['filing-'+q3]})

@@ -74,7 +74,7 @@ public:
             return respond(res,{{"ok",true}});
         }else if(r.method!="GET"||(user=principal(r)).empty())return error(res,401,"请先登录");
         respond(res,{{"username",user},{"can_manage_notes",can_manage_notes(user)},{"demo",false},{"mode","real"},
-               {"deepseek_enabled",!credentials(app.store.dir/"private","deepseek").key.empty()}});
+               {"recovery",app.recovery},{"deepseek_enabled",!credentials(app.store.dir/"private","deepseek").key.empty()}});
     }
 };
 static json payload(const Request& r,const std::string& path){
@@ -101,6 +101,28 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
     if(path=="/session")return sessions.session(app,r,res);
     const auto user=sessions.principal(r);
     if(user.empty())return error(res,401,"登录已失效");
+    if(path=="/recovery"){
+        if(user!="owner"||!app.recovery)return error(res,404,"当前实例没有隔离恢复报告");
+        if(r.method!="GET")return error(res,405,"恢复报告仅供核对");
+        // Only expose counters recorded during restoration, never credentials,
+        // original paths or the contents of user documents.
+        const auto report=json::parse(read_file(app.store.dir/".restore-offline.json"));
+        json out={{"omitted",report.at("omitted").size()}};
+        for(const auto key:{"created_utc","backup_utc","version","checked_files"})
+            out[key]=report.at(key);
+        for(const auto side:{"original","restored"}){
+            const auto& summary=report.at(side);
+            for(const auto key:{"release_id","releases","securities","documents","forecasts","valuations",
+                                "valuation_plans","review_notes","screens","notes","watch","unread","transactions"})
+                out[side][key]=summary.at(key);
+            for(const auto key:{"decisions","tracked_valuations","pending_reviews"})
+                out[side][key]=summary.value(key,0LL);
+        }
+        return respond(res,out);
+    }
+    if(app.recovery&&r.method!="GET"&&(path=="/refreshes"||path.starts_with("/jobs/")||
+        path=="/history/jobs"||path=="/integrations"||path=="/budget"||path=="/budget/reconcile"))
+        return error(res,403,"隔离恢复期间禁止采集、外部请求、接口配置和预算变更");
     if(path=="/source-trial"){
         if(user!="owner")return error(res,403,"仅本人可评估数据源");
         if(r.method=="GET"){
@@ -191,6 +213,14 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         }
         return error(res,405,"不支持的历史数据操作");
     }
+    if(path=="/tracking"||path=="/decisions"){
+        if(user!="owner")return error(res,403,"仅本人可管理估值跟踪和私人决定");
+        if(r.method!="GET"&&r.method!="POST")return error(res,405,"仅支持查询和提交");
+        const bool save=r.method=="POST";
+        if(save&&r.body.size()>65536)return error(res,422,"请缩短跟踪或决策记录");
+        auto body=save?payload(r,path):json{{"code",param(r,"code")}};
+        return respond(res,path=="/tracking"?app.tracking(body,save):app.decision_log(body,save));
+    }
     if(path=="/portfolio/watch"||path=="/portfolio/ledger"){
         if(user!="owner")return error(res,403,"仅本人可访问自选和持仓");
         const auto section=path.substr(11);
@@ -209,6 +239,8 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         if(action=="price"&&r.body.size()>16384)return error(res,422,"估值参数过大，请将原文留在预测记录中");
         json body=r.method=="POST"?payload(r,path):json{{"code",param(r,"code")},{"date",param(r,"date")},
             {"release_id",param(r,"release_id")},{"period",param(r,"period")}};
+        if(app.recovery&&body.value("mode","")=="live")return error(res,403,"隔离恢复期间禁止外部请求");
+        if(action=="save"&&body.contains("tracking"))return respond(res,app.save_trial(body));
         if(r.method=="GET"&&action=="context")body["preferred_period"]=param(r,"preferred_period");
         auto market=app.market(action=="versions"||action=="review"||action=="price"?"":body.value("release_id",""));
         std::lock_guard guard(app.research_mutex);
@@ -296,6 +328,9 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         if(r.method=="GET"&&path=="/research/evidence")
             return respond(res,research_evidence(*app.market(param(r,"release_id")),param(r,"code"),param(r,"date")));
         auto body=payload(r,path);
+        if(app.recovery&&(body.value("mode","")=="live"||
+           (path=="/research/statistics"&&body.value("source","")=="tushare")))
+            return error(res,403,"隔离恢复期间禁止外部请求");
         json evidence=nullptr;
         if(path=="/research/statistics"){
             if(r.method=="GET"){
@@ -321,7 +356,7 @@ static void route(App& app,Sessions& sessions,const Request& r,Response& res){
         std::lock_guard guard(app.research_mutex);
         auto working=app.state;
         auto persist=[&]{app.store.save(working);app.state=working;};
-        auto out=research(working,r.method,path,body,(app.store.dir/"private").string(),persist,evidence);
+        auto out=research(working,r.method,path,body,app.store.dir/"private",persist,evidence);
         if(working!=app.state)persist();
         return respond(res,out,out.contains("error")?422:200);
     }

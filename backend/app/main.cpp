@@ -2,6 +2,7 @@
 #include "market/source_trial.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #ifdef _WIN32
 #include <process.h>
@@ -16,6 +17,14 @@ extern char** environ;
 #endif
 
 namespace cs {
+static fs::path instance_dir(){
+#ifdef _WIN32
+    const auto value=_wgetenv(L"CS_HOME");
+    return value&&*value?value:L".var/instance";
+#else
+    return env("CS_HOME",".var/instance");
+#endif
+}
 std::string scope(){
     const auto value=env("CS_UNIVERSE","sse_a");
     if(value!="sse_a"&&value!="pilot")throw std::invalid_argument("CS_UNIVERSE 只支持 sse_a 或 pilot");
@@ -48,21 +57,25 @@ bool run_collector(const std::string& module,std::vector<std::string> args){
 // Only the test executable accepts an injected wall clock.
 std::string refresh_now(){
 #ifdef CS_TEST_CLOCK
-    auto path=fs::path(env("CS_HOME"))/"test-clock.txt";
+    auto path=instance_dir()/"test-clock.txt";
     if(fs::exists(path))return read_file(path);
 #endif
     return now_cn();
 }
-App::App():store(env("CS_HOME",".var/instance")),calendar(store.dir),state(store.state()),password(env("CS_PASSWORD")){
+App::App():store(instance_dir()),calendar(store.dir),state(store.state()),password(env("CS_PASSWORD")){
+    recovery=fs::exists(store.dir/".restore-offline.json");
+    auto selected=env("CS_BATCH");
+    if(recovery&&!selected.empty())throw std::runtime_error("隔离恢复期间禁止覆盖行情，请先清空 CS_BATCH");
     auto path=store.dir/"private"/"owner.key";
     if(password.empty()){
         if(!fs::exists(path))atomic_write(path,random_token().substr(0,24));
         password=read_file(path);
-        std::cout<<"Local owner key file: "<<path.string()<<"\n";
+        const auto display=path.u8string();
+        std::cout<<"Local owner key file: "<<reinterpret_cast<const char*>(display.c_str())<<"\n";
     }
     if(password.size()<12)throw std::runtime_error("登录密码至少 12 个字符");
     current=store.load(source);
-    auto selected=env("CS_BATCH");
+    if(recovery&&!current)throw std::runtime_error("隔离恢复目录缺少当前发布记录，请检查备份完整性");
     if(!current||!selected.empty()){
         if(selected.empty()){
             selected="samples/real";
@@ -74,7 +87,7 @@ App::App():store(env("CS_HOME",".var/instance")),calendar(store.dir),state(store
         store.publish(*next,selected);
         current=next;source=selected;
     }
-    automatic=env("CS_AUTO_REFRESH","1")=="1";
+    automatic=!recovery&&env("CS_AUTO_REFRESH","1")=="1";
     recover_history();
     recover_updates();
     if(!sync_watch())std::cerr<<"自选状态将在读取时重试\n";
@@ -99,8 +112,7 @@ App::~App(){
     if(history_worker.joinable()){
         try{
             std::lock_guard lock(history_mutex);
-            if(history_job.at("status")=="running")
-                atomic_write(store.dir/"batches"/history_job.at("id").get<std::string>()/"pause","1");
+            if(history_job.at("status")=="running")request_history_pause();
         }catch(...){}
         history_worker.join();
     }
@@ -147,8 +159,15 @@ int main(int argc,char**argv)try{
     if(argc!=1)throw std::runtime_error("usage: compoundscale [--check batch_dir | --source-trial batch_dir date 20|100|all [candidate.json [drill_group]]]");
     int port=std::stoi(cs::env("CS_PORT","8080"));
     if(port<1||port>65535)throw std::runtime_error("端口范围无效");
+    // Acquire before Store can create or modify anything. Release after App's
+    // destructor joins all writers, including refresh and history workers.
+    const auto home=std::filesystem::weakly_canonical(cs::instance_dir());
+    if(std::filesystem::exists(home/"manifest.sha256")||
+       std::filesystem::exists(home.parent_path()/"manifest.sha256"))
+        throw std::runtime_error("不能直接启动备份，请先用 restore 恢复到独立的新目录");
+    cs::InstanceLock lock(home);
     cs::App app;
-    std::cout<<"CompoundScale V1.5 http://127.0.0.1:"<<port<<" / "<<app.market()->dates.size()<<" trading days, "
+    std::cout<<"CompoundScale V1.7 http://127.0.0.1:"<<port<<" / "<<app.market()->dates.size()<<" trading days, "
              <<app.market()->data.value("roster_count",app.market()->data.at("securities").size())<<" securities"<<std::endl;
     return cs::serve(app,port);
 }catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}

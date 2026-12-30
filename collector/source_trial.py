@@ -309,6 +309,17 @@ def _check_stock(stock, captured):
                     parts = [row[k] for k in ("buyback_a", "base_a") if row.get(k) is not None]
                     if sum(parts) > row["record_a"] or len(parts) == 2 and sum(parts) != row["record_a"]:
                         raise ValueError("参与分配股数与登记和回购股数不符")
+                if not row.get("cancelled"):
+                    per, ten = row.get("dps_a"), row.get("per_ten")
+                    if ten is not None:
+                        if per is not None and abs(ten / 10 - per) >= 1e-9:
+                            raise ValueError("每股与每十股派息金额不符")
+                        per = ten / 10
+                    base, cash = row.get("base_a"), row.get("cash_a")
+                    if per is not None and base is not None and cash is not None:
+                        # Match the comparison service's rounding to the nearest fen.
+                        if math.floor(per * base * 100 + 0.5) != math.floor(cash * 100 + 0.5):
+                            raise ValueError("派现总额与分配股数复算不符")
             elif table == "dividend_reviews":
                 ids = _array(row["ids"])
                 if (row["since"] > row["until"] or row["until"] > captured[:10]

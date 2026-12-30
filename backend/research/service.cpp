@@ -504,10 +504,10 @@ json fiscal_ai(json& state,const std::string& action,const json& body,const json
 }
 
 nlohmann::json research(nlohmann::json& s,const std::string& method,const std::string& path,
-                         const nlohmann::json& body,const std::string& dir,const std::function<void()>& persist,
+                         const nlohmann::json& body,const fs::path& dir,const std::function<void()>& persist,
                          const nlohmann::json& market_evidence,const ProviderCall& call) {
     try {
-        return research_impl::dispatch(s,method,path,body,fs::path(dir),persist,market_evidence,call);
+        return research_impl::dispatch(s,method,path,body,dir,persist,market_evidence,call);
     } catch (const nlohmann::json::exception&) {
         return {{"error","参数或文件编码无效，请检查输入"}};
     } catch (const fs::filesystem_error&) {

@@ -2,8 +2,9 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from .source_trial import convert, _day, _symbol
+from .source_trial import VERSION_KEYS, convert, _day, _symbol
 
 TABLES = {"filings": "period", "shares": "date", "operations": "period", "dividends": "ex"}
 
@@ -12,7 +13,7 @@ def collect(paths, code, listed, cutoff, tables):
     code, listed, cutoff = _symbol(code), _day(listed), _day(cutoff)
     if not tables or set(tables) - TABLES.keys() or cutoff < listed:
         raise ValueError("请核对上市日、收盘日和资料类别")
-    seen = set()
+    seen = {}
     # Keep distinct business versions (including cancellations) until the
     # complete selected scope has been inspected. Never follow a returned URL.
     latest = {}
@@ -30,16 +31,23 @@ def collect(paths, code, listed, cutoff, tables):
                     continue
                 period = row[TABLES[group]]
                 ref = data["originals"][row["raw_path"]]
-                key = group, row.get("id", period), row.get("field"), row.get("scope"), row["source"]
-                if (ref, row["locator"], key, pub) in seen:
-                    continue
-                seen.add((ref, row["locator"], key, pub))
-                if key in latest and pub < latest[key]["pub"]:
-                    continue
+                # Corrections often have a different notice URL on the same
+                # publisher's site. Preserve independent providers and scopes.
+                source = row["source"]
+                if source.lower().startswith(("https://", "http://")):
+                    source = urlsplit(source).hostname or source
+                business = tuple(row[k] for k in VERSION_KEYS[group] if k != "pub")
+                key = data["provider"], source, group, business
                 values = {k: v for k, v in row.items() if k not in
                           {"raw_path", "raw_sha256", "source", "locator", "pub", "verified"}}
-                if key in latest and pub == latest[key]["pub"] and latest[key]["values"] != values:
+                # Check the extraction before deduplicating even if the file
+                # hash and page number agree, regardless of input order.
+                if seen.setdefault((key, pub), values) != values:
                     raise ValueError("同口径披露版本冲突，请分别核对原件")
+                if key in latest and pub <= latest[key]["pub"]:
+                    if pub == latest[key]["pub"] and data["terms"]["cloud"] is not True:
+                        latest[key]["cloud"] = False
+                    continue
                 latest[key] = dict(code=code, listed=listed, group=group, period=period, pub=pub,
                                    captured_at=data["captured_at"], source=row["source"], locator=row["locator"],
                                    sha256=ref, values=values, cloud=data["terms"]["cloud"] is True,

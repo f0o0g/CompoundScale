@@ -119,6 +119,12 @@ void App::recover_history(){
     }
 }
 
+void App::request_history_pause(){
+    // Only existence is observed. Directory creation is atomic and cannot
+    // leave a temporary file handle inherited by a starting collector on Windows.
+    fs::create_directory(folder(store,history_job.at("id"))/"pause");
+}
+
 json App::history_jobs(const json& change){
     std::lock_guard guard(history_mutex);
     if(change.is_null()){
@@ -138,12 +144,12 @@ json App::history_jobs(const json& change){
         const auto dir=folder(store,history_job.at("id"));
         if(action=="pause"){
             require(history_job.at("status")=="running"&&!history_job.value("publishing",false),"当前阶段无法暂停");
-            atomic_write(dir/"pause","1");
+            request_history_pause();
             history_job["message"]="正在等待在途请求完成后暂停";
             return history_job;
         }
         require(history_job.at("status")=="paused"&&fs::is_regular_file(dir/"request.json"),"没有可恢复的历史任务");
-        fs::remove(dir/"pause");
+        fs::remove(dir/"pause"); // Also accepts the old file marker.
         next=history_job;
         next["status"]="running";
         next["message"]="继续补采，正在校验已有原件";
@@ -207,6 +213,7 @@ void App::backfill(string id){
                         current=std::move(next);
                         source=dir.string();
                     }
+                    if(!sync_watch())std::cerr<<"历史发布后的自选提醒将在读取时重试\n";
                     try{reconcile_gaps();}
                     catch(const std::exception&){std::cerr<<"历史缺口将在重启时重新核对\n";}
                 }else release=base->version;

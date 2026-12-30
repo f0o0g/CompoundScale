@@ -3,14 +3,14 @@ import {computed,onUnmounted,ref,watch} from 'vue'
 import {api,errorText,num,timestamp,type Job,type JobPage,type Screen} from './api'
 import {jobAlert,jobLabel,jobPhase,jobReason,jobTrigger,mayRetry,sourceStatus} from './daily'
 
-const props=defineProps<{job:Job;data?:Screen;busy:boolean}>()
+const props=defineProps<{job:Job;data?:Screen;busy:boolean;recovery?:boolean}>()
 defineEmits<{refresh:[];retry:[id:string]}>()
 const tabs={overview:'更新概况',history:'任务记录',month:'运行月报'}
 const tab=ref<keyof typeof tabs>('overview')
 const feed=ref<JobPage>(),loading=ref(false),error=ref('')
 const summary=computed(()=>feed.value?.summary)
 const pages=computed(()=>Math.max(1,Math.ceil((feed.value?.total||0)/(feed.value?.page_size||10))))
-const alert=computed(()=>jobAlert(props.job))
+const alert=computed(()=>jobAlert(props.recovery?{...props.job,next_retry_at:undefined}:props.job))
 const currentData=computed(()=>!props.job.current_release_id||props.job.current_release_id===props.data?.release_id?props.data:undefined)
 const currentDate=computed(()=>props.job.market_date||currentData.value?.dates.at(-1)||'—')
 const fallbackCounts=computed(()=>{
@@ -59,11 +59,11 @@ onUnmounted(()=>{sequence++})
     <div class="inline">
       <h2>行情采集</h2>
       <span class="tag" :class="severity(job)">{{jobLabel(job)}}</span>
-      <small>{{job.scope==='pilot'?'试点样本':'沪市全部 A 股'}}　{{job.auto_refresh===false?'自动更新已关闭':job.auto_refresh?'自动更新已开启':'北京时间'}}</small>
+      <small>{{job.scope==='pilot'?'试点样本':'沪市全部 A 股'}}　{{recovery?'恢复副本 · 仅查看记录':job.auto_refresh===false?'自动更新已关闭':job.auto_refresh?'自动更新已开启':'北京时间'}}</small>
     </div>
     <div class="inline">
-      <button v-if="job.id&&mayRetry(job)" @click="$emit('retry',job.id)" :disabled="busy">重试本次任务</button>
-      <button class="primary" @click="$emit('refresh')" :disabled="busy"><Ico name="refresh" :class="{spin:busy}"/>{{busy?'正在更新…':'刷新行情'}}</button>
+      <button v-if="job.id&&mayRetry(job)" @click="$emit('retry',job.id)" :disabled="recovery||busy">重试本次任务</button>
+      <button class="primary" @click="$emit('refresh')" :disabled="recovery||busy"><Ico name="refresh" :class="{spin:busy}"/>{{busy?'正在更新…':'刷新行情'}}</button>
     </div>
   </div>
   <div class="dates">
@@ -71,13 +71,13 @@ onUnmounted(()=>{sequence++})
     <div><small>已发布行情日</small><b :class="{warn:job.stale}">{{currentDate}}</b></div>
     <div><small>最近检查</small><b>{{dateTime(job.last_checked_at)}}</b></div>
     <div><small>最近发布</small><b>{{dateTime(job.last_published_at||currentData?.updated_at)}}</b></div>
-    <div><small>{{job.next_retry_at?'下次重试':'下次自动执行'}}</small><b>{{job.next_retry_at?dateTime(job.next_retry_at):job.auto_refresh===false?'已关闭':dateTime(job.next_run_at)}}</b></div>
+    <div><small>{{!recovery&&job.next_retry_at?'下次重试':'下次自动执行'}}</small><b>{{recovery?'已关闭':job.next_retry_at?dateTime(job.next_retry_at):job.auto_refresh===false?'已关闭':dateTime(job.next_run_at)}}</b></div>
   </div>
   <div v-if="alert||job.calendar_warning||job.watch_warning" class="notice" role="status">
     <p v-if="alert">{{alert}}</p>
     <p v-if="job.calendar_warning">{{job.calendar_warning}}</p>
     <p v-if="job.watch_warning">自选提醒未同步，请打开「我的组合」重试。</p>
-    <p v-if="job.gaps?.length">{{job.gaps[0]}}{{job.gaps.length>1?' 至 '+job.gaps.at(-1):''}} 尚有缺口。可在下方<a href="#history-coverage">历史数据与补采</a>核对并补查。</p>
+    <p v-if="job.gaps?.length">{{job.gaps[0]}}{{job.gaps.length>1?' 至 '+job.gaps.at(-1):''}} 尚有缺口。可在下方<a href="#history-coverage">历史数据与补采</a>{{recovery?'查看覆盖情况':'核对并补查'}}。</p>
   </div>
   <p v-if="job.status==='running'" role="status" class="proof">{{job.progress||job.message||'正在检查最新收盘数据…'}}</p>
   <div class="edge">
@@ -149,7 +149,7 @@ onUnmounted(()=>{sequence++})
           <div class="body">
             <div class="edge">
               <strong>{{entry.message||jobLabel(entry)}}</strong>
-              <button v-if="entry.id&&mayRetry(entry)" :disabled="busy" @click="$emit('retry',entry.id)">重试任务</button>
+              <button v-if="entry.id&&mayRetry(entry)" :disabled="recovery||busy" @click="$emit('retry',entry.id)">重试任务</button>
             </div>
             <p v-if="entry.reason&&jobReason(entry)!==entry.message" class="warn">{{jobReason(entry)}}</p>
             <p v-if="entry.next_retry_at">下次重试 {{timestamp(entry.next_retry_at)}}</p>

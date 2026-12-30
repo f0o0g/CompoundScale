@@ -49,10 +49,8 @@ Int checked(Int amount){
     return amount;
 }
 double yuan(Int n){return n/100.;}
-std::optional<Int> close_price(const json* c,const string& day){
-    if(!c||field(*c,"listed")>day)return {};
-    const auto end=field(*c,"delisted");
-    if(!end.empty()&&end<=day)return {};
+std::optional<Int> close_price(const Market& market,const json* c,const string& day){
+    if(!c||!market.member(*c,day))return {};
     const auto* quote=quote_on(*c,day);
     if(quote_status(quote)!=QuoteStatus::priced)return {};
     const auto value=quote->at("close").get<double>();
@@ -69,6 +67,7 @@ json transaction(const Market& market,const json& body,const string& id,Int seq)
     require(date>=field(*c,"listed")&&(kind=="dividend"||end.empty()||date<end),"流水日期不在证券上市区间");
     Int count=0,price=0,amount=0,fee=0;
     if(kind=="buy"||kind=="sell"){
+        require(market.member(*c,date),"该证券在买卖日不在市或与当日名录不符");
         require(date<market.dates.front()||std::binary_search(market.dates.begin(),market.dates.end(),date),
                 "买卖日期须为已覆盖的交易日，或早于行情样本起始日");
         count=shares(body);
@@ -195,7 +194,7 @@ json ledger_view(const Market& market,const json& book){
     Account all;
     for(auto& [code,a]:accounts){
         const auto* c=market.find_security(code);
-        const auto price=close_price(c,day);
+        const auto price=close_price(market,c,day);
         if(c){
             a.name=c->at("name").get<string>();
             a.industry=field(*c,"industry",512);

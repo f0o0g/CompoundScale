@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {computed,ref,watch,reactive} from 'vue'
+import {computed,defineAsyncComponent,ref,watch,reactive} from 'vue'
 import {api,num,errorText,type Stock,type Session,type Budget} from './api'
 import Industry from './Industry.vue'
 import FiscalWorkbench from './FiscalWorkbench.vue'
 import type {FiscalLink} from './fiscal'
+import type {Replay,Trial} from './tracking'
 import StockStatistics from './StockStatistics.vue'
 import LensLab from './LensLab.vue'
 import type {Lens,DocumentInfo as Doc} from './lens'
@@ -12,13 +13,16 @@ interface Skill{id:string;name:string;content:string;version:number;kind?:string
 interface Preview {fingerprint:string;prompt:string;estimate:number;remaining:number;mode:string}
 type Inputs=Record<string,string|number|null>
 interface Run{id:string;code:string;year:number;quarters?:number;industry_mode?:number;release_id?:string;cutoff:string;skill_id:string;status:string;analysis?:string;assumptions?:Inputs;inputs?:Inputs;source?:string;report?:string;version?:number;mode?:string;forecasts?:{version:number;report:string}[]}
-const props=defineProps<{stocks:Stock[];release:string;context:{code:string;date:string;release:string;seq:number;stats:boolean};session:Session;active:boolean;date:string}>()
+const props=defineProps<{stocks:Stock[];release:string;context:{code:string;date:string;release:string;seq:number;stats:boolean;tracking?:boolean;valuation_id?:string};session:Session;active:boolean;date:string}>()
 defineEmits<{value:[prediction:IndustryAnchor];fiscal:[link:FiscalLink]}>()
 const industry=ref<InstanceType<typeof Industry>>()
 const fiscal=ref<InstanceType<typeof FiscalWorkbench>>()
+const Tracking=defineAsyncComponent(()=>import('./Tracking.vue'))
+const tracking=ref<InstanceType<typeof Tracking>>()
 const lab=ref<InstanceType<typeof LensLab>>(),lenses=ref<Lens[]>([])
-defineExpose({canLeave:()=>lab.value?.canLeave()!==false&&industry.value?.canLeave()!==false&&fiscal.value?.canLeave()!==false})
-const panel=ref(props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens')
+defineExpose({canLeave:()=>lab.value?.canLeave()!==false&&industry.value?.canLeave()!==false&&fiscal.value?.canLeave()!==false&&tracking.value?.canLeave()!==false})
+const landing=()=>props.context.tracking?'tracking':props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens'
+const panel=ref<string>(landing()),openedTracking=ref(panel.value==='tracking')
 const statistics=ref<InstanceType<typeof StockStatistics>>()
 const initialRelease=computed(()=>props.context.release||props.release)
 const industryMode=ref(-1),industryRelease=ref('')
@@ -77,19 +81,26 @@ const symbols=computed(()=>{
 watch(code,()=>{if(!run.value&&['hydro','aluminum','earnings',''].includes(skill.value))skill.value=preferredSkill()})
 // Each tool stays mounted to preserve its edits. Apply a new detail selection
 // once per tool, when it is opened, including transfers to an already open lab.
-const applied={stats:props.context.seq,industry:props.context.seq,lens:props.context.seq,fiscal:props.context.seq}
-function choosePanel(next:'stats'|'industry'|'lens'|'skill'|'fiscal'){
+const applied={stats:props.context.seq,industry:props.context.seq,lens:props.context.seq,fiscal:props.context.seq,tracking:props.context.seq}
+function choosePanel(next:'stats'|'industry'|'lens'|'skill'|'fiscal'|'tracking'){
   const entry=props.context
+  if(next==='tracking')openedTracking.value=true
   if(next!=='skill'&&entry.code&&entry.seq!==applied[next]){
     if(next==='stats'&&statistics.value?.selectStock(entry.code,entry.date,entry.release)===false)return
     if(next==='industry'&&companyNames[entry.code]&&industry.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
     if(next==='lens'&&lab.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
     if(next==='fiscal'&&fiscal.value?.selectCompany(entry.code,entry.date,entry.release)===false)return
+    if(next==='tracking'&&tracking.value?.selectCompany(entry.code,entry.valuation_id)===false)return
     applied[next]=entry.seq
   }
   panel.value=next
 }
-watch(()=>props.context.seq,()=>choosePanel(props.context.stats?'stats':companyNames[props.context.code]?'industry':'lens'))
+watch(()=>props.context.seq,()=>choosePanel(landing()))
+function openTracked(t:Replay|Trial){
+  const ok='source' in t?fiscal.value?.openTrial(t,()=>tracking.value?.trialReady(t)):
+    fiscal.value?.selectCompany(t.code,t.date,t.release_id,t.forecast_id,{},t.valuation_id)
+  if(ok){applied.fiscal=props.context.seq;panel.value='fiscal';window.scrollTo(0,0)}
+}
 function transfer(){
   if(!run.value||run.value.industry_mode==null)return
   const r=run.value
@@ -175,16 +186,20 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
 })}
 </script>
 <template>
-<div class="titlebar"><div><h1>研究工作台</h1><p class="muted">{{panel==='lens'?'从不同视角核对投资理由，记录判断与分歧':panel==='industry'?'从累计实绩推算全年收入与盈利':'按需选择资料，确认假设后在本地计算'}}</p></div>
+<div class="titlebar"><div><h1>研究工作台</h1><p class="muted">{{panel==='tracking'?'核对估值依据的变化，回看当时的判断和决定':panel==='lens'?'从不同视角核对投资理由，记录判断与分歧':panel==='industry'?'从累计实绩推算全年收入与盈利':'按需选择资料，确认假设后在本地计算'}}</p></div>
  <div class="toggle research-tabs" role="group" aria-label="研究工具">
    <button :aria-pressed="panel==='lens'" @click="choosePanel('lens')">流派研究</button>
    <button :aria-pressed="panel==='industry'" @click="choosePanel('industry')">行业预测</button>
    <button :aria-pressed="panel==='fiscal'" @click="choosePanel('fiscal')">单财年预测</button>
+   <button :aria-pressed="panel==='tracking'" @click="choosePanel('tracking')">基本面跟踪</button>
    <button :aria-pressed="panel==='skill'" @click="choosePanel('skill')">资料与 Skill</button>
    <button :aria-pressed="panel==='stats'" @click="choosePanel('stats')">个股统计</button>
  </div>
 </div>
 <p v-if="error&&panel!=='skill'" class="notice" role="alert">{{error}}</p>
+<Tracking v-if="openedTracking" ref="tracking" v-show="panel==='tracking'" :active="panel==='tracking'&&props.active"
+  :stocks="props.stocks" :initial="props.context.code" :valuation-id="props.context.valuation_id"
+  :release="props.release" @trial="openTracked" @replay="openTracked"/>
 <StockStatistics ref="statistics" v-show="panel==='stats'" :active="panel==='stats'&&props.active" :docs="docs" :stocks="props.stocks"
   :code="props.context.code||code" :date="props.context.date||props.date" :release="initialRelease" @uploaded="addDocument"/>
 <LensLab ref="lab" v-show="panel==='lens'" :active="panel==='lens'&&props.active" :skills="lenses" :stocks="props.stocks" :release="initialRelease"
@@ -284,6 +299,6 @@ function calculate(){if(!confirmCalc.value)return;void act(async()=>{
 </fieldset>
 </template>
 <style scoped>
-.research-tabs{width:min(100%,550px);margin:0;flex-wrap:wrap}
-@media(max-width:450px){.research-tabs button{flex-basis:30%}}
+.research-tabs{width:min(100%,654px);margin:0;flex-wrap:wrap}
+@media(max-width:580px){.research-tabs button{flex-basis:30%}}
 </style>

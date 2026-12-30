@@ -21,6 +21,7 @@ class App {
     json history_job={{"status","idle"}};
     std::jthread history_worker;
     void recover_history();
+    void request_history_pause();
     void backfill(std::string id);
     void collect(std::string id);
     void recover_updates();
@@ -30,6 +31,7 @@ class App {
     json start_refresh(const std::string& now, const json& plan, json task);
     json latest_locked(const std::string& now);
 public:
+    bool recovery=false;
     Store store;
     TradingCalendar calendar;
     std::mutex research_mutex,notes_mutex,plans_mutex,screens_mutex;
@@ -44,6 +46,9 @@ public:
     json find_job(const std::string& id);
     json history_jobs(const json& change=nullptr);
     json portfolio(const std::string& section,const json& change=nullptr);
+    json tracking(const json& body,bool save);
+    json decision_log(const json& body,bool save);
+    json save_trial(const json& body);
 };
 std::string refresh_now();
 std::string scope();
